@@ -71,6 +71,9 @@ manage/
 │   ├── build-images.sh      # 从兄弟仓库构建镜像（--multi-arch 支持 amd64+arm64）
 │   ├── install-agent.sh     # 受管节点一键安装 Agent（支持 DOWNLOAD_URL + SHA256）
 │   ├── backup.sh            # compose 部署一键备份
-│   └── sync-k8s-configs.sh  # configs/ + nginx/ → k8s/manage/files 配置副本
+│   ├── sync-k8s-configs.sh  # configs/ + nginx/ → k8s/manage/files 配置副本
+│   └── ci/                  # CI 自测（多系统矩阵与容器 E2E 复用同一脚本）
+│       ├── selftest.sh      #   bash -n / shellcheck / 错误路径 / 输出纪律
+│       └── install-agent-e2e.sh  # 多发行版容器内真实安装测试
 └── docs/                    # 上述文档
 ```

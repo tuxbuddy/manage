@@ -20,7 +20,7 @@ for arg in "$@"; do
     case "$arg" in
         --push)       PUSH=1 ;;
         --multi-arch) MULTI_ARCH=1 ;;
-        *) echo "未知参数：$arg（支持 --push --multi-arch）" >&2; exit 1 ;;
+        *) echo "未知参数：${arg}（支持 --push --multi-arch）" >&2; exit 1 ;;
     esac
 done
 if [ "$MULTI_ARCH" = 1 ] && [ "$PUSH" != 1 ]; then
@@ -32,9 +32,9 @@ REGISTRY="${REGISTRY:-ghcr.io/tuxbuddy}"
 TAG="${TAG:-latest}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-[ -d "$ROOT/../manage-service" ]  || { echo "缺少 ../manage-service";  exit 1; }
-[ -d "$ROOT/../manage-agent" ]    || { echo "缺少 ../manage-agent";    exit 1; }
-[ -d "$ROOT/../manage-frontend" ] || { echo "缺少 ../manage-frontend"; exit 1; }
+[ -d "$ROOT/../manage-service" ]  || { echo "缺少 ../manage-service" >&2;  exit 1; }
+[ -d "$ROOT/../manage-agent" ]    || { echo "缺少 ../manage-agent" >&2;    exit 1; }
+[ -d "$ROOT/../manage-frontend" ] || { echo "缺少 ../manage-frontend" >&2; exit 1; }
 
 # git 版本信息注入镜像（manage-service 的 Dockerfile 声明了 VERSION/COMMIT ARG）
 version_of() {

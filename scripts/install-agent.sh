@@ -16,7 +16,7 @@ BIN="${1:-}"
 CONTROL_PLANE_URL="${CONTROL_PLANE_URL:?需要 CONTROL_PLANE_URL，如 https://manage.example.com:18080}"
 REGISTER_TOKEN="${REGISTER_TOKEN:-}"
 
-[ "$(id -u)" = 0 ] || { echo "请用 root/sudo 执行"; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "请用 root/sudo 执行" >&2; exit 1; }
 
 mkdir -p "$DEST_DIR/data" "$DEST_DIR/plugin-conf" /etc/systemd/system
 

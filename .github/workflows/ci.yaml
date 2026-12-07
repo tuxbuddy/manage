@@ -11,11 +11,43 @@ permissions:
   packages: write
 
 jobs:
-  shellcheck:
-    runs-on: ubuntu-latest
+  # 脚本多系统兼容性：ubuntu 双版本 + macOS 双版本（macOS 即 bash 3.2 基线）。
+  # selftest.sh 覆盖 bash -n / shellcheck / 错误路径 / stdout-stderr 纪律。
+  scripts-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04, macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/*.sh
+      - name: 安装 shellcheck（macOS）
+        if: runner.os == 'macOS'
+        run: brew install shellcheck
+      - name: 脚本自测
+        run: bash scripts/ci/selftest.sh
+
+  # install-agent.sh 多发行版真实安装 E2E：rpm 系（rockylinux 代表
+  # OpenCloudOS/CentOS）+ deb 系（ubuntu/debian）。容器无 systemd，用 shim 断言。
+  install-agent-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        container: [rockylinux:9, ubuntu:22.04, debian:12]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.container }}
+    steps:
+      - name: 预装 git/curl（节点本来就需要 curl；Actions runner 需 git）
+        run: |
+          if command -v dnf >/dev/null 2>&1; then
+            dnf install -y git curl && dnf clean all
+          else
+            apt-get update -qq && apt-get install -y -qq git curl
+          fi
+      - uses: actions/checkout@v4
+      - name: install-agent E2E
+        run: bash scripts/ci/install-agent-e2e.sh
 
   lint-chart:
     runs-on: ubuntu-latest
@@ -50,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: docker compose config（默认 + mysql profile）
+      - name: docker compose config（默认 + mysql + clickhouse profile）
         run: |
           cd docker
           cp .env.example .env.ci
