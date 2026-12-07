@@ -85,11 +85,19 @@ spec:
                 secretKeyRef:
                   name: {{ include "manage.secretName" . }}
                   key: AGENT_REGISTER_TOKEN
-            # 旧 TCP 帧网关 / 旧 tRPC 二进制协议：开启后需自行暴露端口
+            # 旧 TCP 帧网关 / 旧 tRPC 二进制协议：开启时 chart 自动建 Service
             - name: AGENT_TCP_LISTEN_ADDR
-              value: {{ .Values.service.agentTcpListenAddr | quote }}
+              {{- if .Values.service.agentTcp.enabled }}
+              value: {{ .Values.service.agentTcp.listenAddr | quote }}
+              {{- else }}
+              value: ""
+              {{- end }}
             - name: LEGACY_TRPC_LISTEN_ADDR
-              value: {{ .Values.service.legacyTrpcListenAddr | quote }}
+              {{- if .Values.service.legacyTrpc.enabled }}
+              value: {{ .Values.service.legacyTrpc.listenAddr | quote }}
+              {{- else }}
+              value: ""
+              {{- end }}
             {{- if .Values.clickhouse.enabled }}
             - name: CLICKHOUSE_URL
               value: http://{{ include "manage.fullname" . }}-clickhouse:8123
@@ -110,6 +118,14 @@ spec:
           ports:
             - name: http
               containerPort: 18080
+            {{- if .Values.service.agentTcp.enabled }}
+            - name: agent-tcp
+              containerPort: {{ last (splitList ":" .Values.service.agentTcp.listenAddr) }}
+            {{- end }}
+            {{- if .Values.service.legacyTrpc.enabled }}
+            - name: legacy-trpc
+              containerPort: {{ last (splitList ":" .Values.service.legacyTrpc.listenAddr) }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /health
@@ -132,6 +148,9 @@ spec:
             - name: config
               mountPath: /etc/manage
               readOnly: true
+            {{- with .Values.service.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -139,6 +158,9 @@ spec:
         - name: config
           configMap:
             name: {{ include "manage.fullname" . }}-config
+        {{- with .Values.service.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

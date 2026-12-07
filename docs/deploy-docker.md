@@ -35,6 +35,8 @@ docker compose ps
 curl -s http://127.0.0.1:18080/health
 ```
 
+arm64 服务器集群需要双架构镜像时：`./scripts/build-images.sh --push --multi-arch`（amd64+arm64，构建参数会注入 git 版本号）。
+
 浏览器打开 `http://<主机>/` → 自动跳转 `/manage/projects`，用 `admin` / `ADMIN_INITIAL_PASSWORD` 登录。**首次登录后请立即改密**（右上角 → 改密）。
 
 ## 3. 可选组件
@@ -84,7 +86,10 @@ docker compose up -d          # 滚动重建；数据库 schema 启动时自动�
 ## 7. 备份与恢复
 
 ```bash
-# 备份（SQLite + 发布树 + 物料）；compose 项目名固定为 manage（docker/compose.yaml 的 name: 字段）
+# 一键备份（manage-data 卷整体 + mysql profile 运行中时追加 mysqldump）
+./scripts/backup.sh              # 产物在 <仓库根>/backups/
+
+# 或手工备份（SQLite + 发布树 + 物料）；compose 项目名固定为 manage（docker/compose.yaml 的 name: 字段）
 docker run --rm -v manage_manage-data:/data -v "$PWD":/backup alpine \
     tar czf /backup/manage-data-$(date +%F).tgz -C /data .
 

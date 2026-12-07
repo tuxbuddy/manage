@@ -90,7 +90,21 @@ kubectl -n manage patch svc manage-service  -p '{"spec":{"type":"NodePort"}}'  #
 - 走 ingress/NodePort：`control_plane.base_url` 填 `http://<域名>`（同源反代 `/api`）；
 - 集群内已装 manage-agent 的场景直接填 `http://manage-service.manage.svc:18080`。
 
-启用旧 TCP 兼容（`service.agentTcpListenAddr`）或旧 tRPC 二进制协议（`service.legacyTrpcListenAddr`）时，对应端口是原始 TCP/自定义协议，需为它单独建 NodePort/LoadBalancer Service。
+启用旧 TCP 兼容或旧 tRPC 二进制协议时，chart 会自动创建对应的 NodePort/LoadBalancer Service：
+
+```yaml
+service:
+  agentTcp:
+    enabled: true
+    listenAddr: ":8443"
+    serviceType: NodePort      # 或 LoadBalancer
+    nodePort: 308443           # 0 = 自动分配
+  legacyTrpc:
+    enabled: true
+    listenAddr: ":8990"
+```
+
+旧 agent 的 `server` 地址填 `<节点IP>:308443`（或 LoadBalancer 地址）；旧 tRPC 调用方填 `manage-legacy-trpc` Service 暴露的地址，鉴权用 `LEGACY_TRPC_DEFAULT_TOKEN`（走 `service.extraEnv` 注入）。
 
 ## 5. 升级与回滚
 
@@ -104,6 +118,7 @@ vim my-values.yaml          # image.serviceTag / image.frontendTag
 ./scripts/sync-k8s-configs.sh
 helm upgrade manage ./k8s/manage -n manage -f my-values.yaml
 kubectl -n manage rollout status deploy/manage-service
+helm -n manage test manage          # 冒烟：控制面 /health + 控制台首页
 ```
 
 - 只改配置不动镜像时同样 `helm upgrade`；ConfigMap 更新后 service 容器需重启才重载，`helm upgrade` 不自动重启挂载 ConfigMap 的 Pod，可 `kubectl -n manage rollout restart deploy`。
@@ -158,9 +173,10 @@ MySQL/ClickHouse 分别在各自的 StatefulSet PVC，按常规 `mysqldump` / `c
 | `existingSecret` | `""` | 外部密钥 Secret 名（设置后 chart 不再创建） |
 | `secrets.*` | 空 | 三项必填 + mysql/clickhouse 密码 |
 | `service.storage.size` | `20Gi` | SQLite+物料+发布树 PVC |
-| `service.agentTcpListenAddr` | `""` | 旧 TCP 网关监听地址 |
-| `service.legacyTrpcListenAddr` | `""` | 旧 tRPC 二进制协议监听地址 |
+| `service.agentTcp.enabled` 等 | `false` | 旧 TCP 网关开关，自动建 Service（listenAddr/serviceType/nodePort） |
+| `service.legacyTrpc.enabled` 等 | `false` | 旧 tRPC 协议开关，同上 |
 | `service.extraEnv` | `{}` | 追加环境变量 |
+| `service.extraVolumes` / `extraVolumeMounts` | `[]` | 追加卷挂载（如自定义 CA） |
 | `ingress.enabled` / `className` / `host` / `tls` | `true` / `nginx` / 空 / `[]` | 入口 |
 | `mysql.enabled` / `clickhouse.enabled` | `false` | 可选组件开关（打开后自动接线） |
 | `*.storage.className` / `size` | 空 / `20Gi` | 各组件存储 |

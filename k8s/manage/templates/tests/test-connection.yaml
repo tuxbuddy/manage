@@ -1,0 +1,27 @@
+# helm test manage —— 安装/升级后验证控制面与控制台可用
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "manage.fullname" . }}-test
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: curl
+      image: curlimages/curl:8.10.1
+      imagePullPolicy: IfNotPresent
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          echo "== manage-service /health =="
+          curl -fsS --retry 5 --retry-delay 3 http://{{ include "manage.fullname" . }}-service:18080/health
+          echo
+          echo "== manage-frontend / =="
+          curl -fsS -o /dev/null http://{{ include "manage.fullname" . }}-frontend/
+          echo "OK"

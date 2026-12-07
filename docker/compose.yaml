@@ -49,6 +49,14 @@ services:
       - ../configs/manage-service.yaml:/etc/manage/config.yaml:ro
     ports:
       - "${SERVICE_PORT:-18080}:18080"
+    depends_on:
+      # profile 未启用时跳过依赖（required: false）；启用时等健康检查通过再启动
+      mysql:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18080/health"]
@@ -80,6 +88,12 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
 # 启用 mysql profile 时，在 .env 里设置：
 #   DB_DRIVER=mysql  DB_HOST=mysql  DB_PORT=3306
@@ -95,6 +109,12 @@ services:
     ports:
       - "127.0.0.1:8123:8123"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
 volumes:
   manage-data:

@@ -1,0 +1,83 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["chart-v*"]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/*.sh
+
+  lint-chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: latest
+      - name: 同步配置副本
+        run: ./scripts/sync-k8s-configs.sh
+      - name: helm lint
+        run: helm lint k8s/manage
+      - name: helm template 冒烟（基线 / full / existingSecret / 网关）
+        run: |
+          set -euo pipefail
+          V="--set secrets.authJwtSecret=j --set secrets.adminInitialPassword=p --set secrets.agentRegisterToken=t"
+          helm template manage k8s/manage $V > /tmp/base.yaml
+          helm template manage k8s/manage $V \
+            --set mysql.enabled=true --set secrets.mysqlRootPassword=x \
+            --set clickhouse.enabled=true > /tmp/full.yaml
+          helm template manage k8s/manage --set existingSecret=s > /tmp/ext.yaml
+          helm template manage k8s/manage $V \
+            --set service.agentTcp.enabled=true --set service.legacyTrpc.enabled=true > /tmp/gw.yaml
+          grep -q "kind: StatefulSet" /tmp/full.yaml
+          grep -q "CLICKHOUSE_URL" /tmp/full.yaml
+          ! grep -q "kind: Secret" /tmp/ext.yaml
+          grep -q "name: manage-agent-tcp" /tmp/gw.yaml
+          grep -q "helm.sh/hook: test" /tmp/base.yaml
+          echo "template smoke OK"
+
+  validate-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config（默认 + mysql profile）
+        run: |
+          cd docker
+          cp .env.example .env.ci
+          sed -i 's/^AUTH_JWT_SECRET=$/AUTH_JWT_SECRET=ci/;
+                  s/^ADMIN_INITIAL_PASSWORD=$/ADMIN_INITIAL_PASSWORD=ci/;
+                  s/^AGENT_REGISTER_TOKEN=$/AGENT_REGISTER_TOKEN=ci/;
+                  s/^MYSQL_ROOT_PASSWORD=$/MYSQL_ROOT_PASSWORD=ci/' .env.ci
+          docker compose --env-file .env.ci config > /dev/null
+          docker compose --env-file .env.ci --profile mysql config > /dev/null
+          docker compose --env-file .env.ci --profile clickhouse config > /dev/null
+          rm .env.ci
+
+  publish-chart:
+    # chart-v* tag 触发：打包并推送 chart 到 ghcr.io/tuxbuddy/charts/manage
+    if: startsWith(github.ref, 'refs/tags/chart-v')
+    needs: [lint-chart]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: latest
+      - run: ./scripts/sync-k8s-configs.sh
+      - name: 打包并推送 OCI chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm registry login ghcr.io -u "${GITHUB_ACTOR}" -p "${GH_TOKEN}"
+          helm package k8s/manage
+          helm push manage-*.tgz oci://ghcr.io/tuxbuddy/charts

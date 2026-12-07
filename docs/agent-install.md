@@ -29,6 +29,12 @@ make build STATIC=1        # 产物 bin/ocm-agent；STATIC=1 免依赖部署
 sudo CONTROL_PLANE_URL=https://manage.example.com:18080 \
      REGISTER_TOKEN=<AGENT_REGISTER_TOKEN 或一次性注册令牌> \
      ./install-agent.sh ./ocm-agent
+
+# 也可直接给下载地址，并可选用 SHA256 校验完整性：
+sudo CONTROL_PLANE_URL=... REGISTER_TOKEN=... \
+     DOWNLOAD_URL=https://files.example.com/ocm-agent \
+     SHA256=<下载地址的 sha256> \
+     ./install-agent.sh
 ```
 
 安装脚本完成：安装二进制 → 写 `/opt/ocm-agent/config.yaml`（`control_plane.enabled: true`）→ 装 systemd 单元并启动。

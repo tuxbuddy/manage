@@ -35,13 +35,23 @@ service:
   storage:
     className: ""      # 留空用集群默认 StorageClass
     size: 20Gi         # SQLite + 物料 + 发布树共用一个 PVC
-  # 旧版存量 agent 的 TCP 帧网关；开启后需自行暴露端口（NodePort/LoadBalancer）
-  agentTcpListenAddr: ""
+  # 旧版存量 agent 的 TCP 帧网关；开启后 chart 自动创建对应 Service
+  agentTcp:
+    enabled: false
+    listenAddr: ":8443"      # 容器内监听地址（端口取自这里）
+    serviceType: NodePort    # NodePort 或 LoadBalancer
+    nodePort: 0              # 0 = 自动分配
   # 旧 tRPC 二进制协议入口；暴露方式同上
-  legacyTrpcListenAddr: ""
-  # 追加到 manage-service 容器的环境变量
+  legacyTrpc:
+    enabled: false
+    listenAddr: ":8990"
+    serviceType: NodePort
+    nodePort: 0
+  # 追加到 manage-service 容器的环境变量 / 卷
   extraEnv: {}
   #  { SOME_FLAG: "value" }
+  extraVolumes: []           # 原样透传到 Pod（如自定义 CA）
+  extraVolumeMounts: []      # 原样透传到 manage-service 容器
 
 frontend:
   resources:

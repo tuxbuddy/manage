@@ -7,7 +7,7 @@
 #
 # 二进制来源（三选一）：
 #   1. 位置参数传入本地已构建的二进制（scp 过来）
-#   2. 环境变量 DOWNLOAD_URL 提供下载地址
+#   2. 环境变量 DOWNLOAD_URL 提供下载地址（可选 SHA256=... 校验下载完整性）
 #   3. 自行 make STATIC=1 构建（见 docs/agent-install.md）
 set -euo pipefail
 
@@ -25,6 +25,10 @@ if [ -n "$BIN" ]; then
     install -m 0755 "$BIN" "$DEST_DIR/ocm-agent"
 elif [ -n "${DOWNLOAD_URL:-}" ]; then
     curl -fsSL "$DOWNLOAD_URL" -o "$DEST_DIR/ocm-agent"
+    if [ -n "${SHA256:-}" ]; then
+        echo "${SHA256}  $DEST_DIR/ocm-agent" | sha256sum -c - >/dev/null \
+            || { echo "sha256 校验失败，已中止安装（二进制与 SHA256 不符）" >&2; rm -f "$DEST_DIR/ocm-agent"; exit 1; }
+    fi
     chmod 0755 "$DEST_DIR/ocm-agent"
 else
     echo "未提供二进制：传位置参数或设置 DOWNLOAD_URL" >&2

@@ -68,8 +68,9 @@ manage/
 ├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo；三种部署共用）
 ├── systemd/                 # manage-service / ocm-agent 单元
 ├── scripts/
-│   ├── build-images.sh      # 从兄弟仓库构建镜像
-│   ├── install-agent.sh     # 受管节点一键安装 Agent
+│   ├── build-images.sh      # 从兄弟仓库构建镜像（--multi-arch 支持 amd64+arm64）
+│   ├── install-agent.sh     # 受管节点一键安装 Agent（支持 DOWNLOAD_URL + SHA256）
+│   ├── backup.sh            # compose 部署一键备份
 │   └── sync-k8s-configs.sh  # configs/ + nginx/ → k8s/manage/files 配置副本
 └── docs/                    # 上述文档
 ```
