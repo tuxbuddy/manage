@@ -1,5 +1,7 @@
 # manage
 
+[![ci](https://github.com/tuxbuddy/manage/actions/workflows/ci.yaml/badge.svg)](https://github.com/tuxbuddy/manage/actions/workflows/ci.yaml)
+
 TuxBuddy manage 套件的**部署与说明文档**仓库：Docker Compose / systemd / Kubernetes 三种部署方式、Nginx 配置、Agent 安装脚本，以及架构、配置、迁移、旧系统兼容等全套文档。
 
 在线文档站（VuePress）：**<https://tuxbuddy.github.io/manage/>**（源码在本仓库 `website/`，推送 main 自动发布）。
