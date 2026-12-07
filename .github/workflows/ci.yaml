@@ -94,6 +94,20 @@ jobs:
           docker compose --env-file .env.ci --profile clickhouse config > /dev/null
           rm .env.ci
 
+  website-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+        working-directory: website
+      - run: npm run build
+        working-directory: website
+
   publish-chart:
     # chart-v* tag 触发：打包并推送 chart 到 ghcr.io/tuxbuddy/charts/manage
     if: startsWith(github.ref, 'refs/tags/chart-v')

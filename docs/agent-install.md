@@ -48,7 +48,7 @@ sudo CONTROL_PLANE_URL=... REGISTER_TOKEN=... \
 | `enabled` | `true` 走 HTTP 直连 manage-service（**不建**旧 TCP 连接；插件、指标、运维任务、物料均可用） |
 | `base_url` | 控制面地址（18080 或 Nginx 同源入口） |
 | `register_token` | 共享注册令牌或一次性令牌 |
-| `ca_file` / `client_cert_file` / `client_key_file` | TLS/mTLS；注册成功后服务端签发的客户端证书自动落盘 `<data_dir>/client.crt|key` |
+ | `ca_file` / `client_cert_file` / `client_key_file` | TLS/mTLS；注册成功后服务端签发的客户端证书自动落盘 `<data_dir>/client.crt\|key` |
 | `insecure_skip_verify` | 自签证书调试用 |
 | `apply_repositories` | 应用控制台下发的 yum/apt 源配置（仅允许写 yum.repos.d、pki、sources.list.d、keyrings，命令白名单校验） |
 | `execute_commands` | 是否执行控制台自定义命令（默认 false，按需打开） |

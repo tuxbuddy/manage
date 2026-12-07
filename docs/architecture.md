@@ -38,7 +38,7 @@
 
 | 端口 | 组件 | 开关 | 说明 |
 | --- | --- | --- | --- |
-| 18080 | manage-service | 总是 | 控制台 REST API + 公开镜像源 `/repo/<id>/current|revisions/...`（无 JWT） |
+| 18080 | manage-service | 总是 | 控制台 REST API + 公开镜像源 `/repo/<id>/current\|revisions/...`（无 JWT） |
 | 80 | frontend (Nginx) | 总是 | 控制台静态资源，反代 `/api`、`/repo` |
 | 自定（如 18081） | service agent HTTP 监听 | `AGENT_HTTP_LISTEN_ADDR` | 专用 Agent 直连入口，建议配 mTLS（`AGENT_TLS_*`） |
 | 自定（如 8989） | 旧 TCP 帧网关 | `AGENT_TCP_LISTEN_ADDR` | 仅当存在未升级的存量 ocm-agent 时开启 |
