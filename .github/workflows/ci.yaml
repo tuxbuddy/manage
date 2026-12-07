@@ -21,7 +21,7 @@ jobs:
         os: [ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 脚本自测
         run: bash scripts/ci/selftest.sh
 
@@ -44,15 +44,15 @@ jobs:
           else
             apt-get update -qq && apt-get install -y -qq git curl
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install-agent E2E
         run: bash scripts/ci/install-agent-e2e.sh
 
   lint-chart:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
         with:
           version: latest
       - name: 同步配置副本
@@ -80,7 +80,7 @@ jobs:
   validate-compose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: docker compose config（默认 + mysql + clickhouse profile）
         run: |
           cd docker
@@ -97,8 +97,8 @@ jobs:
   website-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -107,6 +107,15 @@ jobs:
         working-directory: website
       - run: npm run build
         working-directory: website
+      - name: 空壳页面守卫（防空 SSR 回归）
+        run: |
+          python3 - <<'EOF'
+          import glob, os
+          pages = glob.glob('website/docs/.vuepress/dist/**/*.html', recursive=True)
+          bad = [f for f in pages if '404' not in f and os.path.getsize(f) < 2500]
+          assert not bad, f'疑似空壳页面: {bad}'
+          print(f'page guard OK ({len(pages)} pages)')
+          EOF
 
   publish-chart:
     # chart-v* tag 触发：打包并推送 chart 到 ghcr.io/tuxbuddy/charts/manage
@@ -114,8 +123,8 @@ jobs:
     needs: [lint-chart]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
         with:
           version: latest
       - run: ./scripts/sync-k8s-configs.sh

@@ -34,6 +34,7 @@ export default defineUserConfig({
           text: '入门',
           children: [
             '/guide/',
+            '/guide/quickstart',
             '/guide/deploy-docker',
             '/guide/deploy-k8s',
             '/guide/deploy-systemd',
@@ -64,6 +65,10 @@ export default defineUserConfig({
             '/guide/migration',
             '/guide/legacy-compat',
           ],
+        },
+        {
+          text: '运维与开发',
+          children: ['/guide/runbook', '/guide/development'],
         },
         {
           text: 'FAQ',

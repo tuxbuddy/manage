@@ -6,7 +6,8 @@ manage 套件的文档按「入门 → 架构 → 用户指南 → 参考 → FA
 
 | 文档 | 说明 |
 | --- | --- |
-| [Docker Compose 部署](deploy-docker.md) | **最快上手**：初始化、可选 MySQL/ClickHouse、repository-node、升级与备份 |
+| **[10 分钟快速开始](quickstart.md)** | **从零到登录、Agent 在线、命令闭环** |
+| [Docker Compose 部署](deploy-docker.md) | 初始化、可选 MySQL/ClickHouse、repository-node、升级与备份 |
 | [Kubernetes 部署](deploy-k8s.md) | Helm chart：安装/升级/回滚、组件开关、ingress、OCI chart |
 | [systemd 部署](deploy-systemd.md) | 裸机/单机：源码构建、单元文件、加固 |
 | [Agent 安装](agent-install.md) | 受管节点一键安装（OpenCloudOS/CentOS/Ubuntu/Debian） |
@@ -37,6 +38,13 @@ manage 套件的文档按「入门 → 架构 → 用户指南 → 参考 → FA
 | [数据模型](../reference/data-model.md) | 53 张表的分组清单 |
 | [迁移指南](migration.md) | 从 旧系统 / ocm-agent 存量环境迁移 |
 | [旧系统兼容](legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层 |
+
+## 运维与开发
+
+| 文档 | 说明 |
+| --- | --- |
+| [排障手册](runbook.md) | 生产 SOP：按现象定位（上线/同步/上传/磁盘/升级） |
+| [开发与发布](development.md) | 本仓库目录、校验约定、网站与 chart 发版流程 |
 
 ## FAQ
 

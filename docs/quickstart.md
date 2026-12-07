@@ -1,0 +1,63 @@
+# 10 分钟快速开始
+
+目标：从零到「控制台可登录、Agent 在线、命令下发闭环」。以 Docker Compose 路线为例（Helm 路线见 [Kubernetes 部署](deploy-k8s.md)）。
+
+## 0-2 分钟：准备
+
+```bash
+git clone https://github.com/tuxbuddy/manage.git
+git clone https://github.com/tuxbuddy/manage-service.git
+git clone https://github.com/tuxbuddy/manage-frontend.git
+# 三个仓库放同一父目录（compose 从兄弟目录构建镜像）
+
+cd manage
+./scripts/build-images.sh          # 约 1-2 分钟
+cd docker
+cp .env.example .env
+```
+
+填写三个必填项（release 模式强制校验，缺一不可）：
+
+```bash
+openssl rand -hex 32        # → AUTH_JWT_SECRET
+# ADMIN_INITIAL_PASSWORD、AGENT_REGISTER_TOKEN 自行设定
+```
+
+## 2-3 分钟：启动并登录
+
+```bash
+docker compose up -d
+curl -s http://127.0.0.1:18080/health     # {"code":0,...} 即正常
+```
+
+浏览器打开 `http://<主机>/` → 自动跳转 `/manage/projects`，用 `admin` / `ADMIN_INITIAL_PASSWORD` 登录。**首次登录后立即改密**（右上角 → 改密）。
+
+## 4-6 分钟：接入一台受管节点
+
+把二进制与安装脚本拷到任一 Linux 主机（OpenCloudOS / CentOS / Ubuntu / Debian 均可）：
+
+```bash
+scp bin/ocm-agent scripts/install-agent.sh node:/tmp/
+ssh node
+sudo CONTROL_PLANE_URL=http://<控制台主机> \
+     REGISTER_TOKEN=<你的 AGENT_REGISTER_TOKEN> \
+     ./install-agent.sh ./ocm-agent
+```
+
+验证：控制台 项目 → 实例列表 出现该节点且在线（默认离线阈值 180s）。
+
+## 7-8 分钟：建项目、确认资产
+
+1. 控制台新建项目（创建者自动为项目 admin）；
+2. 在 Agent/实例列表把节点指派到该项目；
+3. 实例详情页确认软件清单与指标曲线开始出现（指标默认 60s 上报）。
+
+## 9-10 分钟：命令下发闭环
+
+项目内 → 命令助手：内置命令「主机信息」→ 选目标主机 → 执行；执行记录应返回 exit code 0 与输出。至此部署、注册、观测、下发四条链路全部打通。
+
+## 之后
+
+- 可选组件（MySQL / ClickHouse）：`docker compose --profile mysql up -d`
+- 建私有软件仓库：[用户指南 → 软件仓库](../user-guide/repositories)
+- 生产建议：[Kubernetes 部署](deploy-k8s.md) 与 [排障手册](runbook.md)
