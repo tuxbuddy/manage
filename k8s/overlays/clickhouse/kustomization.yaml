@@ -1,5 +1,0 @@
-# SQLite + ClickHouse 指标库
-resources:
-  - ../../base
-components:
-  - ../../components/clickhouse

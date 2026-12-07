@@ -1,0 +1,87 @@
+{{- if .Values.clickhouse.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  # 名字须为 前缀-clickhouse：CLICKHOUSE_URL 引用它
+  name: {{ include "manage.fullname" . }}-clickhouse
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+    app.kubernetes.io/component: clickhouse
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "manage.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: clickhouse
+  ports:
+    - name: http
+      port: 8123
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "manage.fullname" . }}-clickhouse
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+    app.kubernetes.io/component: clickhouse
+spec:
+  serviceName: {{ include "manage.fullname" . }}-clickhouse
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "manage.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: clickhouse
+  template:
+    metadata:
+      labels:
+{{ include "manage.labels" . | indent 8 }}
+        app.kubernetes.io/component: clickhouse
+    spec:
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24.8
+          # CLICKHOUSE_PASSWORD 可选（secrets.clickhousePassword 或 existingSecret 提供即生效；
+          # 不设则 default 用户免密，与 compose 默认一致）
+          env:
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "manage.secretName" . }}
+                  key: CLICKHOUSE_PASSWORD
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8123
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations:
+          helm.sh/resource-policy: keep   # helm uninstall 保留数据卷
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with .Values.clickhouse.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.clickhouse.storage.size }}
+{{- end -}}

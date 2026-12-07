@@ -1,6 +1,6 @@
 # Docker Compose 部署
 
-> Kubernetes 部署见 [deploy-k8s.md](deploy-k8s.md)（kustomize，组件与本文的 compose profile 一一对应）。
+> Kubernetes 部署见 [deploy-k8s.md](deploy-k8s.md)（Helm，组件开关与本文的 compose profile 一一对应）。
 
 ## 前置要求
 

@@ -9,7 +9,7 @@ TuxBuddy manage 套件的**部署与说明文档**仓库：Docker Compose / syst
 | [manage-service](https://github.com/tuxbuddy/manage-service) | 控制面（REST `/api/v1`、公开镜像源 `/repo/*`、旧 tRPC/TCP 兼容层） | Go · Hertz + oekit |
 | [manage-agent](https://github.com/tuxbuddy/manage-agent) | 管理节点 Agent（多发行版、插件、指标、运维任务执行） | Go（二进制名保留 `ocm-agent`） |
 | [manage-frontend](https://github.com/tuxbuddy/manage-frontend) | 控制台（`/manage/*` 新控制台 + 旧页面资源） | Vue 3 + Vite + TDesign |
-| [manage](https://github.com/tuxbuddy/manage) | 部署物与文档（本仓库） | Markdown / Compose / systemd / k8s (kustomize) |
+| [manage](https://github.com/tuxbuddy/manage) | 部署物与文档（本仓库） | Markdown / Compose / systemd / Helm |
 
 ## 快速开始（Docker Compose）
 
@@ -31,14 +31,13 @@ docker compose up -d
 ## 快速开始（Kubernetes）
 
 ```bash
-# 集群可拉取镜像后：
-cp k8s/base/secret.example.yaml k8s/secret.yaml && vim k8s/secret.yaml
-kubectl apply -f k8s/secret.yaml
+# 集群可拉取镜像后（helm 3.8+）：
+cp k8s/manage/values.yaml my-values.yaml   # 至少设置 secrets.* 三项（或改用 existingSecret）
 ./scripts/sync-k8s-configs.sh
-kubectl apply -k k8s/base        # SQLite 基线；可选 overlays/mysql|clickhouse|full
+helm install manage ./k8s/manage -n manage --create-namespace -f my-values.yaml
 ```
 
-详见 [docs/deploy-k8s.md](docs/deploy-k8s.md)。
+详见 [docs/deploy-k8s.md](docs/deploy-k8s.md)（MySQL/ClickHouse 开关、升级与回滚）。
 
 ## 文档索引
 
@@ -46,7 +45,7 @@ kubectl apply -k k8s/base        # SQLite 基线；可选 overlays/mysql|clickho
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | 组件、端口、认证模型、数据流、磁盘布局 |
 | [docs/deploy-docker.md](docs/deploy-docker.md) | Compose 部署：初始化、可选 MySQL/ClickHouse、repository-node、升级与备份 |
-| [docs/deploy-k8s.md](docs/deploy-k8s.md) | Kubernetes 部署（kustomize）：base + MySQL/ClickHouse 组件、ingress、升级与备份 |
+| [docs/deploy-k8s.md](docs/deploy-k8s.md) | Kubernetes Helm 部署：安装/升级/回滚、MySQL/ClickHouse 开关、ingress、备份 |
 | [docs/deploy-systemd.md](docs/deploy-systemd.md) | systemd 单机部署：源码构建、单元文件、加固 |
 | [docs/agent-install.md](docs/agent-install.md) | 受管节点 Agent 安装（OpenCloudOS/CentOS/Ubuntu/Debian；HTTP 与旧 TCP 两种模式） |
 | [docs/config.md](docs/config.md) | service / frontend / agent 配置参考（YAML 与环境变量） |
@@ -61,16 +60,16 @@ manage/
 ├── docker/                  # Docker Compose 部署
 │   ├── compose.yaml         #   service + frontend（可选 MySQL/ClickHouse profile）
 │   └── .env.example         #   环境变量模板
-├── k8s/                     # Kubernetes 部署（kustomize）
-│   ├── base/                #   service + frontend + ingress（SQLite）
-│   ├── components/          #   mysql / clickhouse 可选组件
-│   └── overlays/            #   mysql / clickhouse / full 组合入口
+├── k8s/manage/              # Kubernetes Helm chart
+│   ├── templates/           #   service / frontend / ingress / mysql / clickhouse
+│   ├── files/               #   configs/ + nginx/ 的同步副本（sync-k8s-configs.sh 生成）
+│   └── values.yaml          #   组件开关、存储、密钥、镜像等参数
 ├── configs/                 # manage-service 基础配置（三种部署共用）
 ├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo；三种部署共用）
 ├── systemd/                 # manage-service / ocm-agent 单元
 ├── scripts/
 │   ├── build-images.sh      # 从兄弟仓库构建镜像
 │   ├── install-agent.sh     # 受管节点一键安装 Agent
-│   └── sync-k8s-configs.sh  # configs/ + nginx/ → k8s/base 配置副本
+│   └── sync-k8s-configs.sh  # configs/ + nginx/ → k8s/manage/files 配置副本
 └── docs/                    # 上述文档
 ```

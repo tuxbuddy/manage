@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# 把仓库根的 configs/ 与 nginx/ 同步到 k8s/base/（kubectl apply -k 不允许
-# kustomization 引用目录之外的文件）。修改配置后、apply 前执行一次。
+# 把仓库根的 configs/ 与 nginx/ 同步到 Helm chart 的 k8s/manage/files/。
+# chart 模板通过 .Files.Get 引用这些副本（nginx 上游服务名在模板里动态替换）。
+# 修改配置后、helm install/upgrade 前执行一次。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cp "$ROOT/configs/manage-service.yaml" "$ROOT/k8s/base/manage-service.config.yaml"
-cp "$ROOT/nginx/manage-console.conf"   "$ROOT/k8s/base/manage-console.nginx.conf"
-echo "k8s/base 配置副本已更新（含 ConfigMap hash 名不变，需 kubectl rollout restart 生效）"
+DEST="$ROOT/k8s/manage/files"
+mkdir -p "$DEST"
+cp "$ROOT/configs/manage-service.yaml" "$DEST/manage-service.yaml"
+cp "$ROOT/nginx/manage-console.conf"   "$DEST/manage-console.conf"
+echo "k8s/manage/files 配置副本已更新（config 变更需重启 Pod 生效：helm upgrade 或 kubectl rollout restart）"

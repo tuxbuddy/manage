@@ -1,0 +1,87 @@
+# manage Helm chart 默认值。
+# 基线 = service + frontend + ingress（SQLite 单机）；MySQL / ClickHouse 用 --set 开关启用。
+# 安装/升级/回滚与完整参考见 docs/deploy-k8s.md。
+
+fullnameOverride: ""   # 不含 "manage" 的 release 名时资源会带 chart 后缀；也可直接指定前缀
+
+image:
+  registry: ghcr.io/tuxbuddy
+  pullPolicy: IfNotPresent
+  serviceTag: latest    # 升级时改成新版本号（:latest + IfNotPresent 不会重拉）
+  frontendTag: latest
+
+imagePullSecrets: []
+
+# 密钥注入：existingSecret 留空时，Chart 会用下面的值创建 Secret；
+# 已有外部 Secret（键名 AUTH_JWT_SECRET / ADMIN_INITIAL_PASSWORD / AGENT_REGISTER_TOKEN /
+# MYSQL_ROOT_PASSWORD / CLICKHOUSE_PASSWORD）时填其名字并留空下面各项。
+existingSecret: ""
+secrets:
+  authJwtSecret: ""            # openssl rand -hex 32
+  adminInitialPassword: ""     # 首次启动创建的 admin 密码
+  agentRegisterToken: ""       # Agent 注册共享令牌
+  mysqlRootPassword: ""
+  clickhousePassword: ""
+
+service:
+  # SQLite 为单写者：保持 1 副本 + Recreate 更新策略（模板固定，不提供副本数）
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  storage:
+    className: ""      # 留空用集群默认 StorageClass
+    size: 20Gi         # SQLite + 物料 + 发布树共用一个 PVC
+  # 旧版存量 agent 的 TCP 帧网关；开启后需自行暴露端口（NodePort/LoadBalancer）
+  agentTcpListenAddr: ""
+  # 旧 tRPC 二进制协议入口；暴露方式同上
+  legacyTrpcListenAddr: ""
+  # 追加到 manage-service 容器的环境变量
+  extraEnv: {}
+  #  { SOME_FLAG: "value" }
+
+frontend:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ""             # 留空 = 通配所有域名；生产建议填写并按需加 tls
+  annotations: {}      # 追加注解（body-size/read-timeout/SSE 缓冲已内置默认）
+  tls: []
+
+# ===== 可选组件（对应 compose 的 profile）=====
+mysql:
+  enabled: false
+  storage:
+    className: ""
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+clickhouse:
+  enabled: false
+  storage:
+    className: ""
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 4Gi
