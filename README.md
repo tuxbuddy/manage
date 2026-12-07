@@ -1,0 +1,55 @@
+# manage-deploy
+
+TuxBuddy manage 套件的**部署与说明文档**仓库：Docker Compose / systemd 两种部署方式、Nginx 配置、Agent 安装脚本，以及架构、配置、迁移、旧系统兼容等全套文档。
+
+## 套件组成
+
+| 仓库 | 说明 | 语言/框架 |
+| --- | --- | --- |
+| [manage-service](https://github.com/tuxbuddy/manage-service) | 控制面（REST `/api/v1`、公开镜像源 `/repo/*`、旧 tRPC/TCP 兼容层） | Go · Hertz + oekit |
+| [manage-agent](https://github.com/tuxbuddy/manage-agent) | 管理节点 Agent（多发行版、插件、指标、运维任务执行） | Go（二进制名保留 `ocm-agent`） |
+| [manage-frontend](https://github.com/tuxbuddy/manage-frontend) | 控制台（`/manage/*` 新控制台 + 旧页面资源） | Vue 3 + Vite + TDesign |
+| [manage-deploy](https://github.com/tuxbuddy/manage-deploy) | 部署物与文档（本仓库） | Markdown / Compose / systemd |
+
+## 快速开始（Docker Compose）
+
+```bash
+git clone https://github.com/tuxbuddy/manage-deploy.git
+git clone https://github.com/tuxbuddy/manage-service.git
+git clone https://github.com/tuxbuddy/manage-frontend.git
+# 四个仓库放在同一个父目录下（compose 从兄弟目录构建镜像）
+
+cd manage-deploy
+cp .env.example .env          # 至少设置 AUTH_JWT_SECRET / ADMIN_INITIAL_PASSWORD / AGENT_REGISTER_TOKEN
+./scripts/build-images.sh     # 构建 manage-service / manage-frontend 镜像
+docker compose up -d
+```
+
+打开 `http://<主机>/`，使用 `admin` 与 `ADMIN_INITIAL_PASSWORD` 登录 `/manage/` 控制台。
+
+## 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | 组件、端口、认证模型、数据流、磁盘布局 |
+| [docs/deploy-docker.md](docs/deploy-docker.md) | Compose 部署：初始化、可选 MySQL/ClickHouse、repository-node、升级与备份 |
+| [docs/deploy-systemd.md](docs/deploy-systemd.md) | systemd 单机部署：源码构建、单元文件、加固 |
+| [docs/agent-install.md](docs/agent-install.md) | 受管节点 Agent 安装（OpenCloudOS/CentOS/Ubuntu/Debian；HTTP 与旧 TCP 两种模式） |
+| [docs/config.md](docs/config.md) | service / frontend / agent 配置参考（YAML 与环境变量） |
+| [docs/migration.md](docs/migration.md) | 从 旧系统 / ocm-agent 存量环境迁移（`cmd/migrate-legacy`） |
+| [docs/legacy-compat.md](docs/legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层说明 |
+| [docs/faq.md](docs/faq.md) | 常见问题 |
+
+## 目录结构
+
+```
+manage-deploy/
+├── docker-compose.yaml      # service + frontend（可选 MySQL/ClickHouse profile）
+├── .env.example             # 环境变量模板
+├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo）
+├── systemd/                 # manage-service / ocm-agent 单元
+├── scripts/
+│   ├── build-images.sh      # 从兄弟仓库构建镜像
+│   └── install-agent.sh     # 受管节点一键安装 Agent
+└── docs/                    # 上述文档
+```
