@@ -3,7 +3,7 @@ import { defaultTheme } from '@vuepress/theme-default'
 import { defineUserConfig } from 'vuepress'
 
 export default defineUserConfig({
-  // lightningcss（vite 默认压缩器）与 vuepress rc.33 主题 CSS 不兼容，关闭 CSS 压缩
+  // lightningcss（vite 默认压缩器）与 vuepress rc 主题 CSS 不兼容，关闭 CSS 压缩
   bundler: viteBundler({
     viteOptions: {
       build: { cssMinify: false },
@@ -21,29 +21,53 @@ export default defineUserConfig({
     logo: '/logo.svg',
     repo: 'tuxbuddy/manage',
     navbar: [
+      { text: '文档索引', link: '/guide/' },
       { text: '快速开始', link: '/guide/deploy-docker' },
-      { text: 'Helm 部署', link: '/guide/deploy-k8s' },
-      { text: '架构', link: '/guide/architecture' },
+      { text: '用户指南', link: '/user-guide/' },
+      { text: '参考', link: '/reference/api-overview' },
       { text: 'FAQ', link: '/guide/faq' },
       { text: 'GitHub', link: 'https://github.com/tuxbuddy/manage' },
     ],
     sidebar: {
-      '/guide/': [
+      '/': [
         {
-          text: '部署',
-          children: ['deploy-docker', 'deploy-k8s', 'deploy-systemd'],
+          text: '入门',
+          children: [
+            '/guide/',
+            '/guide/deploy-docker',
+            '/guide/deploy-k8s',
+            '/guide/deploy-systemd',
+            '/guide/agent-install',
+          ],
         },
         {
-          text: 'Agent',
-          children: ['agent-install'],
+          text: '架构',
+          children: ['/guide/architecture'],
         },
         {
-          text: '架构与配置',
-          children: ['architecture', 'config'],
+          text: '用户指南',
+          children: [
+            '/user-guide/',
+            '/user-guide/projects',
+            '/user-guide/instances',
+            '/user-guide/repositories',
+            '/user-guide/operations',
+            '/user-guide/monitoring',
+          ],
         },
         {
-          text: '迁移与兼容',
-          children: ['migration', 'legacy-compat', 'faq'],
+          text: '参考',
+          children: [
+            '/guide/config',
+            '/reference/api-overview',
+            '/reference/data-model',
+            '/guide/migration',
+            '/guide/legacy-compat',
+          ],
+        },
+        {
+          text: 'FAQ',
+          children: ['/guide/faq'],
         },
       ],
     },

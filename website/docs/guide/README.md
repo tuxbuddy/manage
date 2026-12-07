@@ -1,0 +1,45 @@
+# 文档索引
+
+manage 套件的文档按「入门 → 架构 → 用户指南 → 参考 → FAQ」组织。部署细节见三个部署指南，控制台操作见用户指南。
+
+## 入门
+
+| 文档 | 说明 |
+| --- | --- |
+| [Docker Compose 部署](deploy-docker.md) | **最快上手**：初始化、可选 MySQL/ClickHouse、repository-node、升级与备份 |
+| [Kubernetes 部署](deploy-k8s.md) | Helm chart：安装/升级/回滚、组件开关、ingress、OCI chart |
+| [systemd 部署](deploy-systemd.md) | 裸机/单机：源码构建、单元文件、加固 |
+| [Agent 安装](agent-install.md) | 受管节点一键安装（OpenCloudOS/CentOS/Ubuntu/Debian） |
+
+## 架构
+
+| 文档 | 说明 |
+| --- | --- |
+| [架构总览](architecture.md) | 组件、端口、认证模型、数据流、磁盘布局 |
+
+## 用户指南
+
+| 文档 | 说明 |
+| --- | --- |
+| [控制台总览](../user-guide/) | 页面地图与登录 |
+| [项目与集群](../user-guide/projects.md) | 项目/成员/集群管理 |
+| [实例与资产](../user-guide/instances.md) | 实例列表、详情页、插件、按 IP 查询 |
+| [软件仓库](../user-guide/repositories.md) | 建仓、同步、发布、分发、包管理、GPG |
+| [命令与运维](../user-guide/operations.md) | 命令助手、运维任务、物料、审计 |
+| [监控与 AI](../user-guide/monitoring.md) | 指标采集查询、AI 运维助手 |
+
+## 参考
+
+| 文档 | 说明 |
+| --- | --- |
+| [配置参考](config.md) | service / frontend / agent 配置（YAML 与环境变量） |
+| [REST API 总览](../reference/api-overview.md) | 201 条 `/api/v1` 路由分组 |
+| [数据模型](../reference/data-model.md) | 53 张表的分组清单 |
+| [迁移指南](migration.md) | 从 旧系统 / ocm-agent 存量环境迁移 |
+| [旧系统兼容](legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层 |
+
+## FAQ
+
+| 文档 | 说明 |
+| --- | --- |
+| [常见问题](faq.md) | 部署、Agent 注册、令牌、上传等 |
