@@ -11,19 +11,17 @@ permissions:
   packages: write
 
 jobs:
-  # 脚本多系统兼容性：ubuntu 双版本 + macOS 双版本（macOS 即 bash 3.2 基线）。
+  # 脚本兼容性：ubuntu 双版本。bash 3.2 基线不在 CI 跑（macOS runner 计费 10x，
+  # 私有仓库费时）——需要时在本机跑 bash scripts/ci/selftest.sh 即同环境。
   # selftest.sh 覆盖 bash -n / shellcheck / 错误路径 / stdout-stderr 纪律。
   scripts-compat:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-22.04, macos-15, macos-14]
+        os: [ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: 安装 shellcheck（macOS）
-        if: runner.os == 'macOS'
-        run: brew install shellcheck
       - name: 脚本自测
         run: bash scripts/ci/selftest.sh
 
