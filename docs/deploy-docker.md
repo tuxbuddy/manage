@@ -15,7 +15,7 @@ git clone https://github.com/tuxbuddy/manage-service.git
 git clone https://github.com/tuxbuddy/manage-frontend.git
 
 cd manage
-cp .env.example .env
+cp docker/.env.example docker/.env
 ```
 
 至少填写三个必填项：
@@ -28,7 +28,8 @@ openssl rand -hex 32   # 结果填入 AUTH_JWT_SECRET
 ## 2. 构建并启动
 
 ```bash
-./scripts/build-images.sh        # 或 docker compose build
+./scripts/build-images.sh        # 或 cd docker && docker compose build
+cd docker
 docker compose up -d
 docker compose ps
 curl -s http://127.0.0.1:18080/health
@@ -54,7 +55,7 @@ docker compose --profile clickhouse up -d
 
 ```bash
 # 管理节点：构造一次静态构建
-cd ../manage-service && make build-repository-node   # 产物 bin/repository-node
+cd ../../manage-service && make build-repository-node   # 产物 bin/repository-node
 
 # 控制台或 API：为项目创建 enrollment，得到一次性 token
 # 远端节点：
@@ -72,28 +73,29 @@ sudo ./repository-node -service-url https://manage.example.com:18080 \
 ## 6. 升级
 
 ```bash
-cd ../manage-service && git pull
-cd ../manage-frontend && git pull
-cd ../manage
+cd ../../manage-service && git pull
+cd ../../manage-frontend && git pull
+cd ../../manage
 ./scripts/build-images.sh
+cd docker                     # 回到 compose 所在目录（.env 也在那里）
 docker compose up -d          # 滚动重建；数据库 schema 启动时自动迁移
 ```
 
 ## 7. 备份与恢复
 
 ```bash
-# 备份（SQLite + 发布树 + 物料）
-docker run --rm -v tuxdeploy_manage-data:/data -v "$PWD":/backup alpine \
+# 备份（SQLite + 发布树 + 物料）；compose 项目名固定为 manage（docker/compose.yaml 的 name: 字段）
+docker run --rm -v manage_manage-data:/data -v "$PWD":/backup alpine \
     tar czf /backup/manage-data-$(date +%F).tgz -C /data .
 
 # 恢复
 docker compose down
-docker run --rm -v tuxdeploy_manage-data:/data -v "$PWD":/backup alpine \
+docker run --rm -v manage_manage-data:/data -v "$PWD":/backup alpine \
     sh -c "rm -rf /data/* && tar xzf /backup/manage-data-YYYY-MM-DD.tgz -C /data"
 docker compose up -d
 ```
 
-MySQL/ClickHouse 卷同理（`tuxdeploy_mysql-data`、`tuxdeploy_clickhouse-data`）。
+MySQL/ClickHouse 卷同理（`manage_mysql-data`、`manage_clickhouse-data`）。
 
 ## 常见问题
 

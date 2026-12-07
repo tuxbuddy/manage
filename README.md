@@ -20,8 +20,9 @@ git clone https://github.com/tuxbuddy/manage-frontend.git
 # 四个仓库放在同一个父目录下（compose 从兄弟目录构建镜像）
 
 cd manage
-cp .env.example .env          # 至少设置 AUTH_JWT_SECRET / ADMIN_INITIAL_PASSWORD / AGENT_REGISTER_TOKEN
 ./scripts/build-images.sh     # 构建 manage-service / manage-frontend 镜像
+cd docker
+cp .env.example .env          # 至少设置 AUTH_JWT_SECRET / ADMIN_INITIAL_PASSWORD / AGENT_REGISTER_TOKEN
 docker compose up -d
 ```
 
@@ -57,13 +58,15 @@ kubectl apply -k k8s/base        # SQLite 基线；可选 overlays/mysql|clickho
 
 ```
 manage/
-├── docker-compose.yaml      # service + frontend（可选 MySQL/ClickHouse profile）
-├── .env.example             # 环境变量模板
+├── docker/                  # Docker Compose 部署
+│   ├── compose.yaml         #   service + frontend（可选 MySQL/ClickHouse profile）
+│   └── .env.example         #   环境变量模板
 ├── k8s/                     # Kubernetes 部署（kustomize）
 │   ├── base/                #   service + frontend + ingress（SQLite）
 │   ├── components/          #   mysql / clickhouse 可选组件
 │   └── overlays/            #   mysql / clickhouse / full 组合入口
-├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo）
+├── configs/                 # manage-service 基础配置（三种部署共用）
+├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo；三种部署共用）
 ├── systemd/                 # manage-service / ocm-agent 单元
 ├── scripts/
 │   ├── build-images.sh      # 从兄弟仓库构建镜像

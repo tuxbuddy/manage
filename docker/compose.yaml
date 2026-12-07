@@ -1,9 +1,9 @@
 # manage 套件单机部署（控制面 + 控制台）。
 #
-# 前置：先用 scripts/build-images.sh 构建镜像（从兄弟仓库构建），
+# 前置：先从仓库根执行 scripts/build-images.sh 构建镜像（从兄弟仓库构建），
 #       或自行推送/拉取 ghcr.io/tuxbuddy/* 镜像后修改 image: 字段。
 #
-# 用法：
+# 用法（在本目录执行，.env 也放在本目录）：
 #   cp .env.example .env && vim .env
 #   docker compose up -d
 #
@@ -11,11 +11,14 @@
 #   docker compose --profile mysql up -d        # 用 MySQL 替代 SQLite
 #   docker compose --profile clickhouse up -d   # 指标写入 ClickHouse
 
+# 固定 compose 项目名：不随目录名（docker）变化，卷名稳定为 manage_*
+name: manage
+
 services:
   manage-service:
     image: ghcr.io/tuxbuddy/manage-service:latest
     build:
-      context: ../manage-service
+      context: ../../manage-service
       dockerfile: Dockerfile
     environment:
       SERVER_HOST: 0.0.0.0
@@ -43,7 +46,7 @@ services:
       CLICKHOUSE_URL: ${CLICKHOUSE_URL:-}
     volumes:
       - manage-data:/data
-      - ./configs/manage-service.yaml:/etc/manage/config.yaml:ro
+      - ../configs/manage-service.yaml:/etc/manage/config.yaml:ro
     ports:
       - "${SERVICE_PORT:-18080}:18080"
     restart: unless-stopped
@@ -56,11 +59,11 @@ services:
   manage-frontend:
     image: ghcr.io/tuxbuddy/manage-frontend:latest
     build:
-      context: ../manage-frontend
+      context: ../../manage-frontend
       dockerfile: deploy/Dockerfile
     volumes:
       # 覆盖镜像内 nginx 配置：代理 /api 与 /repo 到 manage-service
-      - ./nginx/manage-console.conf:/etc/nginx/nginx.conf:ro
+      - ../nginx/manage-console.conf:/etc/nginx/nginx.conf:ro
     ports:
       - "${CONSOLE_PORT:-80}:80"
     depends_on:
