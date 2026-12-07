@@ -37,7 +37,7 @@ fi
 
 # 2) 写配置（HTTP 控制面模式；旧 TCP 模式见 docs/agent-install.md）
 CAT_CA=""
-[ -n "${CA_FILE:-}" ] && CAT_CA="  ca_file: \"$CA_FILE\"" || true
+if [ -n "${CA_FILE:-}" ]; then CAT_CA="  ca_file: \"$CA_FILE\""; fi
 
 cat > "$DEST_DIR/config.yaml" <<EOF
 data_dir: $DEST_DIR/data

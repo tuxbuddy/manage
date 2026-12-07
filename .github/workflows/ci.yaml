@@ -36,10 +36,11 @@ jobs:
     container:
       image: ${{ matrix.container }}
     steps:
-      - name: 预装 git/curl（节点本来就需要 curl；Actions runner 需 git）
+      - name: 预装 git/curl（Actions runner 需 git）
         run: |
           if command -v dnf >/dev/null 2>&1; then
-            dnf install -y git curl && dnf clean all
+            # rocky 自带 curl-minimal（file:// 可用），装全量 curl 会与其冲突
+            dnf install -y git && dnf clean all
           else
             apt-get update -qq && apt-get install -y -qq git curl
           fi

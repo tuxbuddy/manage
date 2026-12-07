@@ -31,5 +31,6 @@ fi
 
 echo "完成："
 for f in "$OUT/manage-data-$STAMP.tgz" "$OUT/mysql-$STAMP.sql.gz"; do
-    [ -f "$f" ] && du -h "$f"
+    # 显式 if：缺 mysql 备份时不能因 set -e 中断（备份 tar 已成功）
+    if [ -f "$f" ]; then du -h "$f"; fi
 done
