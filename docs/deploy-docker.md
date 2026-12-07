@@ -1,5 +1,7 @@
 # Docker Compose 部署
 
+> Kubernetes 部署见 [deploy-k8s.md](deploy-k8s.md)（kustomize，组件与本文的 compose profile 一一对应）。
+
 ## 前置要求
 
 - Docker 24+ 与 compose v2 插件
@@ -8,11 +10,11 @@
 ## 1. 准备
 
 ```bash
-git clone https://github.com/tuxbuddy/manage-deploy.git
+git clone https://github.com/tuxbuddy/manage.git
 git clone https://github.com/tuxbuddy/manage-service.git
 git clone https://github.com/tuxbuddy/manage-frontend.git
 
-cd manage-deploy
+cd manage
 cp .env.example .env
 ```
 
@@ -72,7 +74,7 @@ sudo ./repository-node -service-url https://manage.example.com:18080 \
 ```bash
 cd ../manage-service && git pull
 cd ../manage-frontend && git pull
-cd ../manage-deploy
+cd ../manage
 ./scripts/build-images.sh
 docker compose up -d          # 滚动重建；数据库 schema 启动时自动迁移
 ```

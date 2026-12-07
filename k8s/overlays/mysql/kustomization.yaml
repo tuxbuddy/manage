@@ -1,0 +1,5 @@
+# MySQL 替代 SQLite（需先在 Secret 中设置 MYSQL_ROOT_PASSWORD）
+resources:
+  - ../../base
+components:
+  - ../../components/mysql

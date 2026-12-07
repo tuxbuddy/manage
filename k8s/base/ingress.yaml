@@ -1,0 +1,37 @@
+# 控制台入口：全部流量走 frontend（nginx 反代 /api、/repo 到 manage-service）。
+# 不指定 host = 通配所有域名，便于先用 NodePort/IP 试跑；生产建议设置 host。
+#
+# agent 与 yum/apt 客户端同样用该域名：
+#   控制面 API   http://<域名>/api/v1/...
+#   公开镜像源   http://<域名>/repo/<id>/current/...
+#
+# 不想依赖 ingress controller 时：删除本文件，把 manage-frontend Service 改 NodePort，
+# manage-service Service 改 NodePort 18080（agent 直连用），见 docs/deploy-k8s.md。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: manage
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: manage
+  annotations:
+    # 物料/软件包分片上传单包上限 2 GiB
+    nginx.ingress.kubernetes.io/proxy-body-size: 2200m
+    # 同步/发布等长请求与 AI SSE 流式响应
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    # AI 为 SSE 流式响应，关闭缓冲
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+spec:
+  ingressClassName: nginx
+  rules:
+    - # 生产环境在此填写域名，例如 manage.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: manage-frontend
+                port:
+                  number: 80

@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manage-service
+  namespace: manage
+spec:
+  template:
+    spec:
+      containers:
+        - name: manage-service
+          env:
+            - name: CLICKHOUSE_URL
+              value: http://clickhouse:8123
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: CLICKHOUSE_PASSWORD
+                  optional: true

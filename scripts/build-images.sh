@@ -2,7 +2,7 @@
 # 从兄弟仓库构建 manage 套件镜像。
 # 用法：./scripts/build-images.sh [--push]
 #
-# 目录约定（与 manage-deploy 同级）：
+# 目录约定（与 manage 同级）：
 #   ../manage-service  ../manage-agent  ../manage-frontend
 set -euo pipefail
 
