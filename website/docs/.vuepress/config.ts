@@ -11,7 +11,7 @@ export default defineUserConfig({
   }),
 
   lang: 'zh-CN',
-  title: 'manage',
+  title: 'TuxManage',
   description:
     'TuxBuddy manage 套件：控制面 manage-service、多发行版 manage-agent、控制台与私有软件仓库的部署与文档',
   base: '/manage/',
