@@ -78,6 +78,32 @@ docker 本地 `.Id` 是 manifest list 摘要，与 containerd 记录的 config d
 
 重建与部署命令见「重新构建与部署」；三组件一起 `rollout restart`，Pod 全部 Running，`/ready` 200，
 核心 API 回归 62/62 通过。
+### 2026-12-08 21:00 清库重建（43 基线）
+
+按需求清空控制面数据库并只重建 43 基线。旧库未被删除，保留在两处：
+
+- 本地：`.deeptest/backup/app.db.20261208-205637`（含 `-wal`/`-shm`，`PRAGMA integrity_check` = ok）
+- 集群：PVC `manage-data` 的 `/data/_backup_20261208-205840/app.db`
+
+清空前：22 个项目（21 个 `k8s-*` + 43集群）、22 台节点、2405 条审计、0 个仓库。
+清空方式：`scale deploy/manage-service --replicas=0` → 用一个挂 PVC 的临时 Pod 把 `app.db*` 移入备份目录 → 恢复副本。
+`/data/artifacts`、`/data/publish` 保留未动。
+
+重建结果（新库自增 ID 从 1 开始）：
+
+| 对象 | 值 |
+| --- | --- |
+| 部门 | `43集群`（en_name `k3s43`），id=1 |
+| 环境 | `k3s43`，id=1，agent_count=3 |
+| 主机 | 10.60.226.43 / .44 / .45，UUID 与清库前一致（machine-id 不变），已批量映射 |
+| 内置命令 | 启动时自动补齐 11 条（project_id=0） |
+| admin | 由 `ADMIN_INITIAL_PASSWORD` 重新播种，口令不变 |
+
+节点自动回归依赖 agent 的 401 重注册逻辑（`internal/httpreport/runner.go` 的 `ensureRegistered`）：
+旧 agent_token 失效后一个心跳周期内自动用共享注册令牌重新注册，无需重灌 agent 数据。
+其余 19 台其它集群的 agent 也会自动重注册但保持未归属（`project_id=null`），按本次要求不恢复其项目。
+
+验收：`/projects/1/overview` → `machine_count=3 / online_count=3 / cluster_count=1`；控制台仪表盘与主机列表各 3 行在线。
 集群里 4 个工作负载全部就绪，控制面已登记 3 个受管节点
 （`ubuntu-2404-k3s-master01/worker01/worker02`，上报真实节点 IP/MAC 与 Ubuntu 24.04 系统版本）。
 
