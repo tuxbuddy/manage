@@ -58,11 +58,26 @@
 | 组件 | 版本 | 镜像 | 形态 |
 | --- | --- | --- | --- |
 | manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
-| manage-service | `ea069b4`（含 Version/BuildCommit/BuildTime 注入，可溯源） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
-| manage-frontend | `b26a28b`（v0.2.0 + 主机跳转作用域/仓库配置/镜像路径/AI 项目上下文/物料删除确认/权限数组/指标浮层） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
+| manage-service | `c73b28b`（含 Version/BuildCommit/BuildTime 注入，可溯源） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
 | ai-service | `6240140`（空 assistant 历史修复 + 主机/项目查询工具） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
 | manage-agent | `0.1.1`（源码 `ac6390c` + 本地补丁，已推送） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
 
+## 版本标签 `deploy-2026-12-08`
+
+以 **2026-12-08 20:1x（UTC 12:1x）** 的线上状态打标签，三组件均从对应仓库的 `origin/main` 干净工作区重建，
+并用「容器内文件哈希 == 本地构建产物哈希」逐组件核验（镜像 tag 固定且 `imagePullPolicy: Never`，
+docker 本地 `.Id` 是 manifest list 摘要，与 containerd 记录的 config digest 不同属正常现象）。
+
+| 组件 | 提交 | 二进制/产物 SHA-256（pod == local） | 其他 |
+| --- | --- | --- | --- |
+| manage-service | `c73b28bd9ae2c213bca2c0b51cc600d116aa33a1` | `/app/server` `0e9a20f8beeaac18…` | `/version` → `c73b28b`，build_time `2026-12-08T12:08:41Z` |
+| manage-frontend | `3ef7a614168f73763fac16f2e032b2a04cb9441a` | `index.html` `057c8cae922d8fb7…` | SPA 资源 `index-9046781c.js`（由 `3ef7a61` 构建，与线上一致） |
+| ai-service | `62401402047ed3f9f3f12c2114649dc4146c2dbc` | `/usr/local/bin/ai-service` `b18a23bcd7b6b29c…` | ClusterIP 18000 |
+| manage-agent | `ac6390c606e66382b2606da49524dd2ffe2bd3e4`（版本串 `0.1.1`） | — | DaemonSet，镜像未重建 |
+
+重建与部署命令见「重新构建与部署」；三组件一起 `rollout restart`，Pod 全部 Running，`/ready` 200，
+核心 API 回归 62/62 通过。
 集群里 4 个工作负载全部就绪，控制面已登记 3 个受管节点
 （`ubuntu-2404-k3s-master01/worker01/worker02`，上报真实节点 IP/MAC 与 Ubuntu 24.04 系统版本）。
 
