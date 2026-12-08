@@ -1,0 +1,27 @@
+# manage-agent 构建镜像（一次构建，反复复用）。
+#
+# 背景：agent 依赖 mattn/go-sqlite3，必须 cgo，而本机没有 linux/arm64 交叉 C 工具链，
+# 只能在 arm64 容器里编译。36 环境的 alpine 官方源经常卡住，每次 apk 都可能超时，
+# 所以把 gcc/musl-dev 固化进镜像层，后续 go build 不再触网装包。
+#
+# 用法：
+#   docker build --platform linux/arm64 -f Dockerfile.agent-builder -t tuxbuddy/agent-builder:1.25 .
+#   docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
+#     -v "$PWD/../manage-deploy-k3s43/agent-dist":/out \
+#     -v manage-go-mod-cache:/go/pkg/mod tuxbuddy/agent-builder:1.25 \
+#     go build -trimpath -tags osusergo,netgo -ldflags "-s -w -extldflags -static" \
+#     -o /out/ocm-agent ./cmd/ocm-agent
+FROM docker.m.daocloud.io/library/golang:1.25-alpine
+
+# 逐个镜像源重试，任一成功即可（官方源优先，回退国内镜像）
+RUN set -eux; \
+    for repo in \
+      "https://dl-cdn.alpinelinux.org" \
+      "https://mirrors.aliyun.com" \
+      "https://mirrors.ustc.edu.cn" \
+      "https://mirrors.tuna.tsinghua.edu.cn" ; do \
+      sed -i "s|https://[^/]*/alpine|$repo/alpine|g" /etc/apk/repositories; \
+      if apk add --no-cache --timeout 25 gcc musl-dev binutils; then exit 0; fi; \
+      echo "mirror failed: $repo"; \
+    done; \
+    exit 1

@@ -1,0 +1,46 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: manage
+
+resources:
+  - namespace.yaml
+  - manage-service.yaml
+  - manage-frontend.yaml
+  - ai-service.yaml
+  - manage-agent.yaml
+  # 43 环境不使用 ingress：集群 ingress-nginx 的 ClusterIP 在办公网不可达，
+  # 且上游 base/ingress.yaml 是无 host 的 catch-all，会抢占整集群默认入口。
+  # 改为 NodePort 暴露（见 manage-service.yaml / manage-frontend.yaml）。
+
+configMapGenerator:
+  # 内容由 manage 仓 scripts/sync-k8s-configs.sh 同步而来
+  - name: manage-service-config
+    files:
+      - config.yaml=manage-service.config.yaml
+  - name: manage-nginx
+    files:
+      - nginx.conf=manage-console.nginx.conf
+
+generatorOptions:
+  # 固定 ConfigMap 名（不做 hash 后缀），Deployment 引用保持稳定
+  disableNameSuffixHash: true
+
+images:
+  - name: ghcr.io/tuxbuddy/manage-service
+    newName: tuxbuddy/manage-service
+    newTag: k3s43
+  - name: ghcr.io/tuxbuddy/manage-frontend
+    newName: tuxbuddy/manage-frontend
+    newTag: k3s43
+  - name: ghcr.io/tuxbuddy/ai-service
+    newName: tuxbuddy/ai-service
+    newTag: k3s43
+  - name: ghcr.io/tuxbuddy/manage-agent
+    newName: tuxbuddy/manage-agent
+    newTag: k3s43
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: manage

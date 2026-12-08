@@ -1,0 +1,27 @@
+# manage-service 运行时镜像（43 集群 arm64）。
+#
+# 与上游 manage-service/Dockerfile 的差异：
+#   上游是「golang:1.26-alpine 多阶段构建」，但 43 环境准备阶段在本机
+#   （docker.io 拉 golang 基础镜像极慢/卡住，且本机就是 arm64 Go 工具链），
+#   所以改成：①本机 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 直接交叉编译
+#   （sqlite 驱动是纯 Go 的 glebarez/sqlite，不需要 cgo）；
+#   ②本 Dockerfile 只做运行时打包。
+#
+# 编译命令见同目录 README.md。
+FROM alpine:latest
+
+WORKDIR /app
+
+RUN apk --no-cache add ca-certificates tzdata
+
+COPY server ./server
+COPY configs ./configs
+
+ENV SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=18080 \
+    LOG_LEVEL=info \
+    APP_NAME=manage-service
+
+EXPOSE 18080
+
+CMD ["./server"]

@@ -1,0 +1,147 @@
+# manage-service（控制面）+ NodePort Service + 数据 PVC。
+# 43 集群适配：镜像为本地导入的 tuxbuddy/manage-service:k3s43（离线导入，禁止回源拉取）；
+# Service 暴露 NodePort 30897 供 agent / yum / apt 客户端直连控制面 API。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: manage-data
+  namespace: manage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manage-service
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: manage-service
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: manage-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: manage-service
+    spec:
+      containers:
+        - name: manage-service
+          image: tuxbuddy/manage-service:k3s43
+          imagePullPolicy: Never
+          env:
+            - name: SERVER_HOST
+              value: 0.0.0.0
+            - name: SERVER_PORT
+              value: "18080"
+            - name: SERVER_MODE
+              value: release
+            - name: CONFIG_PATH
+              value: /etc/manage/config.yaml
+            - name: DB_DRIVER
+              value: sqlite
+            - name: DB_NAME
+              value: /data/app.db
+            - name: ARTIFACT_ROOT
+              value: /data/artifacts
+            - name: REPOSITORY_PUBLISH_ROOT
+              value: /data/publish
+            - name: OCAI_ATTACHMENT_DIR
+              value: /data/ocai-attachments
+            - name: AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: AUTH_JWT_SECRET
+            - name: ADMIN_INITIAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: ADMIN_INITIAL_PASSWORD
+            - name: AGENT_REGISTER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: AGENT_REGISTER_TOKEN
+            - name: AGENT_TCP_LISTEN_ADDR
+              value: ""
+            - name: LEGACY_TRPC_LISTEN_ADDR
+              value: ""
+            - name: CLICKHOUSE_URL
+              value: ""
+            # 仓库运维「AI 分析」：manage-service 走 OpenAI 兼容的
+            # {AI_BASE_URL}/v1/chat/completions（不带 /v1 前缀），复用 ai-service
+            # 正在用的同一上游模型端点与密钥（密钥取自 manage-secrets/LLM_API_KEY，
+            # 不落明文）。不配置时该功能会直接返回 503。
+            - name: AI_BASE_URL
+              value: "https://tokens.kylinos.cn"
+            - name: AI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: LLM_API_KEY
+            - name: AI_MODEL
+              value: "cec-ds-flash"
+            - name: AI_TIMEOUT_SEC
+              value: "60"
+          ports:
+            - name: http
+              containerPort: 18080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/manage
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: manage-data
+        - name: config
+          configMap:
+            name: manage-service-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manage-service
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: manage-service
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: manage-service
+  ports:
+    - name: http
+      port: 18080
+      targetPort: http
+      nodePort: 30897

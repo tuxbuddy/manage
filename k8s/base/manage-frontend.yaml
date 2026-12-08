@@ -1,0 +1,72 @@
+# manage-frontend（控制台）。挂载 ConfigMap 覆盖镜像内 nginx 配置，
+# 由其反代 /api 与 /repo 到 manage-service。
+# 43 集群适配：镜像为本地导入的 tuxbuddy/manage-frontend:k3s43；NodePort 30896 暴露控制台。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manage-frontend
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: manage-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: manage-frontend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: manage-frontend
+    spec:
+      containers:
+        - name: manage-frontend
+          image: tuxbuddy/manage-frontend:k3s43
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: manage-nginx
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manage-frontend
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: manage-frontend
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: manage-frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30896

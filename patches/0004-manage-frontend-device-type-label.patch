@@ -1,0 +1,72 @@
+diff --git a/src/manage/terms.ts b/src/manage/terms.ts
+index 11923ce..074219d 100644
+--- a/src/manage/terms.ts
++++ b/src/manage/terms.ts
+@@ -29,6 +29,20 @@ export function agentInstalledTag(installed: boolean): { label: string; theme: '
+   return installed ? { label: '已安装', theme: 'success' } : { label: '未安装', theme: 'warning' };
+ }
+ 
++// 设备类型（server_sub_type）：agent 上报 physical / virtual / unknown。
++// 控制台统一走这里，避免各处自己写映射导致文案不一致。
++export const DEVICE_TYPE = {
++  physical: '物理机',
++  virtual: '虚拟机',
++  container: '容器',
++} as const;
++
++export function deviceTypeLabel(value?: string | null): string {
++  const key = (value || '').trim().toLowerCase();
++  if (!key) return '-';
++  return (DEVICE_TYPE as Record<string, string>)[key] || value || '-';
++}
++
+ export const ARCH_OPTIONS = [
+   { label: 'noarch', value: 'noarch' },
+   { label: 'src', value: 'src' },
+diff --git a/src/pages/manage/HostList.vue b/src/pages/manage/HostList.vue
+index 9dd8dbd..6dac0b5 100644
+--- a/src/pages/manage/HostList.vue
++++ b/src/pages/manage/HostList.vue
+@@ -78,6 +78,7 @@
+           {{ agentInstalledTag(row.agent_installed).label }}
+         </t-tag>
+       </template>
++      <template #server_sub_type="{ row }">{{ deviceTypeLabel(row.server_sub_type) }}</template>
+       <template #maintainer="{ row }">{{ row.maintainer || '-' }}</template>
+       <template #last_seen="{ row }">{{ formatTime(row.last_seen_at, 'm') }}</template>
+       <template #action="{ row }">
+@@ -218,7 +219,7 @@ import {
+   type ProjectOverview,
+ } from '@/manage/api';
+ import { formatTime } from '@/manage/format';
+-import { agentInstalledTag, agentStatusOf, TERMS } from '@/manage/terms';
++import { agentInstalledTag, agentStatusOf, deviceTypeLabel, TERMS } from '@/manage/terms';
+ import { useProjectScope } from '@/manage/projectScope';
+ import StatCard from '@/manage/components/StatCard.vue';
+ import ToolBox from '@/manage/components/ToolBox.vue';
+diff --git a/src/pages/manage/InstanceDetail.vue b/src/pages/manage/InstanceDetail.vue
+index 39f996b..5944912 100644
+--- a/src/pages/manage/InstanceDetail.vue
++++ b/src/pages/manage/InstanceDetail.vue
+@@ -213,7 +213,7 @@ import {
+   type PluginGroup,
+ } from '@/manage/api';
+ import { formatTime } from '@/manage/format';
+-import { TERMS, agentStatusOf } from '@/manage/terms';
++import { TERMS, agentStatusOf, deviceTypeLabel } from '@/manage/terms';
+ import StatusText from '@/manage/components/StatusText.vue';
+ import CardInfo from '@/manage/components/CardInfo.vue';
+ 
+@@ -316,10 +316,8 @@ const commandColumns = [
+ 
+ const clusterName = computed(() =>
+   clusters.value.find((item) => item.id === agent.value?.cluster_id)?.name || '-');
+-const deviceTypeText = computed(() => {
+-  const map: Record<string, string> = { physical: '物理机', virtual: '虚拟机', container: '容器' };
+-  return map[agent.value?.server_sub_type || ''] || agent.value?.server_sub_type || '-';
+-});
++// 映射统一在 @/manage/terms，避免与主机列表两处文案漂移。
++const deviceTypeText = computed(() => deviceTypeLabel(agent.value?.server_sub_type));
+ const latestRows = computed(() =>
+   latest.value.map((row, index) => ({
+     row_key: `${row.metric}-${index}`,

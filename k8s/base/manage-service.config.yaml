@@ -1,0 +1,80 @@
+# manage-service 基础配置（compose 挂载到 /etc/manage/config.yaml）。
+# 环境变量优先级高于本文件（见 docs/config.md）。
+
+server:
+  host: "0.0.0.0"
+  port: 18080
+  mode: "release"
+  read_timeout: 120
+  write_timeout: 300
+
+# DB_DRIVER/DB_NAME/DB_HOST... 由 .env 注入；这里仅留默认值
+database:
+  driver: "sqlite"
+  db_name: "/data/app.db"
+
+log:
+  level: "info"
+
+app:
+  name: "manage-service"
+
+agent:
+  offline_threshold_sec: 180
+  # 敏感项（jwt_secret/admin 初始密码/注册令牌）一律走环境变量，不落盘
+  register_token: ""
+
+auth:
+  token_ttl_hours: 24
+  # 登录防爆破：窗口内失败达阈值锁定，成功登录清零
+  login_lockout_threshold: 5
+  login_lockout_window_minutes: 10
+  login_lockout_duration_minutes: 15
+
+command:
+  default_timeout_sec: 120
+  max_timeout_sec: 900
+  max_output_bytes: 262144
+  pending_ttl_minutes: 60
+
+repository:
+  publish_root: "/data/publish"
+  public_base_url: ""            # 留空时用请求 Host 生成镜像源 URL
+  signing_key_name: "manage-service"
+  max_package_bytes: 2147483648
+  download_workers: 4
+  revision_keep: 10              # 每个仓库保留的历史版本数，0 = 不回收
+
+plugin_data:
+  retention_hours: 168
+  max_payload_bytes: 20971520
+
+audit:
+  read_enabled: false
+  # 审计日志保留天数；0 = 不自动清理
+  retention_days: 180
+
+artifact:
+  root: "/data/artifacts"
+  max_bytes: 2147483648
+  chunk_bytes: 8388608
+
+# 可选：指标写入 ClickHouse（CLICKHOUSE_URL 环境变量）
+clickhouse:
+  url: ""
+  database: "msg_etl"
+  table: "manage_metrics"
+  user: "default"
+  password: ""
+
+# 旧 TCP 帧兼容（AGENT_TCP_LISTEN_ADDR 环境变量）
+agent_tcp:
+  listen_addr: ""
+  require_client_cert: false
+
+# 注意：AI 助手（原 OCAI）配置只走环境变量，YAML 文件里不识别任何 AI/OCAI 段。
+# 上游在新基线里把 ocai 域改名为 AI，且fileConfig 未暴露该段（oekit loader 默认
+# 静默忽略未知键，写在这里不会生效也不会报错）。要配置请给 Deployment 注入：
+#   AI_BASE_URL / AI_API_KEY / AI_MODEL / AI_SYSTEM_PROMPT
+#   AI_TIMEOUT_SEC / AI_RATE_QPS(默认1) / AI_RATE_BURST(默认10)
+# 这些变量为空时，控制台「AI 智能助手」只能走 ai-service 那条链路。

@@ -1,0 +1,6 @@
+# MySQL + ClickHouse 全量组件
+resources:
+  - ../../base
+components:
+  - ../../components/mysql
+  - ../../components/clickhouse

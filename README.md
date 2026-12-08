@@ -1,0 +1,435 @@
+# manage 套件在 43 集群（k3s43）的部署套件
+
+上游仓库：`tuxbuddy/manage`（部署与文档）、`tuxbuddy/manage-service`（控制面 Go 服务）、
+`tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
+`tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
+
+
+> **2026-12-08 19:54 版本可溯源重建**：线上此前是 `dev` 构建（`version=dev`、无 commit）。
+> 以 `ea069b4`（= origin/main）交叉编译并注入
+> `-X github.com/oekit/core/version.Version=ea069b4`、`BuildCommit=<full sha>`、`BuildTime=<UTC>`，
+> 重建 `manage-service:k3s43` 并滚动重启。`GET :30897/version` 现返回
+> `{version: ea069b4, git_commit: ea069b4c1ac6..., build_time: 2026-12-08T11:53:35Z}`。
+
+> **2026-12-08 16:20 深测修复批次**（已构建镜像、逐节点导入并重启 frontend / ai-service）：
+> - `manage-frontend` → `65b4e6b`：物料删除补二次确认（原先误点即永久删除）；
+>   主机列表/按 IP 跳转保留 `project_id`（此前详情页项目作用域回落到默认项目）；
+>   仓库详情「仓库配置」对已发布仓库挂载即加载；创建仓库前端校验镜像路径以 `/` 开头；AI 对话请求携带当前 `project_id`。
+> - `ai-service` → `6240140`：跳过历史里的空 assistant 消息（严格上游会 400，导致同一会话第二轮起无法继续）；
+>   新增 `ocm_list_projects` / `ocm_list_instances` 只读工具。
+> - **nginx Host 头**：`proxy_set_header Host` 由 `$host` 改为 `$http_host`（NodePort 访问会丢端口，
+>   导致 node-config 生成的 `baseurl` 为 `http://IP/repo/...` 而不可用）。两处副本均已修改：
+>   `k8s/base/manage-console.nginx.conf`、`frontend-context/nginx/manage-console.conf`。
+
+> **2026-12-08 15:30 升级批次**：`manage` 重置到 `bd6d2d6`（本地旧历史弃用，该仓无本地改动）；
+> `manage-service` → `eb56c3d`；`ai-service` → `73f2077`；`manage-frontend` → `6cc9796`
+> （在 v0.2.0 上 rebase 了 SSE 补丁，已推送到 origin/main）；
+> `manage-agent` 无变化。
+>
+> 上游这次的两个要点：
+> 1. **chart 0.3.0 自带 ai-service 反代**（`k8s/manage/files/manage-console.conf`、`nginx/manage-console.conf`），
+>    但仍只代理 `/ai/` 与 `/api/v1/ai/`，**没有** `/api/v2/ai/` —— 新前端同源直连 `/api/v2/ai/*`
+>    会落到 `location /api/` 打给 manage-service（无此路由）而 404。43 版 nginx 先本地补上
+>    `/api/v2/ai/` 段，并把过时的 `/api/v1/ocai/` 改为上游口径的 `/api/v1/ai/`；该补丁已于
+>    15:45 提交并推送到 `tuxbuddy/manage` 的 `origin/main`（`fe8257f`），之后升级按新基线拉取
+>    即自带这段，不必再在 43 覆写。
+> 2. 前端 `fix: drop stale prepare script` 修掉了 `npm ci` 报 `is-ci: command not found`
+>    （husky prepare 钩子），本机构建不再需要绕过。
+
+> **2026-12-08 上游历史重写**：`manage-service` / `manage-frontend` / `manage-agent` /
+> `ai-service` 四个仓的远端 main 都被改写过（提交信息相同但 hash 全变，主要是敏感字符串
+> 清洗与 AI 域改名）。因此本地旧历史无法快进合并，本套件的做法是：
+> **以重写后的 `origin/main` 为新基线，重放本地补丁并提交推送**。
+> 旧历史在本地保留为分支 `k3s43-pre-rewrite-20261208`（仅本地，未推送）。
+>
+> 本次推送（均为 origin/main 快进）：
+>
+> | 仓库 | 新 main | 说明 |
+> | --- | --- | --- |
+> | manage-service | `1a830a9` | status_count 语义修正 + 注册上报内核/设备类型 |
+> | manage-agent | `ac6390c` | 采集并上报 os_kernel / server_sub_type |
+> | manage-frontend | `65d3d81` | 设备类型中文展示 |
+>
+> `patches/` 下的 5 个补丁文件保留作为变更记录，但**已全部进入 origin/main**，
+> 后续不需要再 `git apply`。
+
+**当前状态（2026-12-08，已同步到各仓远端 main 最新提交）**：
+
+| 组件 | 版本 | 镜像 | 形态 |
+| --- | --- | --- | --- |
+| manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
+| manage-service | `ea069b4`（含 Version/BuildCommit/BuildTime 注入，可溯源） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-frontend | `b26a28b`（v0.2.0 + 主机跳转作用域/仓库配置/镜像路径/AI 项目上下文/物料删除确认/权限数组/指标浮层） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
+| ai-service | `6240140`（空 assistant 历史修复 + 主机/项目查询工具） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
+| manage-agent | `0.1.1`（源码 `ac6390c` + 本地补丁，已推送） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
+
+集群里 4 个工作负载全部就绪，控制面已登记 3 个受管节点
+（`ubuntu-2404-k3s-master01/worker01/worker02`，上报真实节点 IP/MAC 与 Ubuntu 24.04 系统版本）。
+
+上游仍在活跃推送，判断是否最新要用 `git ls-remote` 直接比远端 HEAD
+（浅克隆 + SSH 超时会让 `git fetch` 静默漏更新）。
+
+## 为什么需要这一套定制
+
+43 集群（kubectl 上下文 `k3s43`，三台 aarch64 节点 10.60.226.43/44/45）的硬约束：
+
+1. **节点拉不到任何镜像**：docker.io / ghcr.io 都不可达，也没有镜像仓库
+   （连 `alpine:3.20` 拉取都 ImagePullBackOff）。
+   → 镜像只能本机构建后 **逐节点离线灌入 containerd**。
+2. **办公网到集群只有「节点 IP + NodePort」可达**：ingress-nginx 的 ClusterIP
+   （10.43.141.192）不可达，`*.k3s.local` 在办公网也不解析。
+   → 不用 Ingress，改 NodePort。
+3. **Pod 内无 DNS 出网**：镜像、apt/apk 源都不能在集群里现取。
+
+## 本目录内容
+
+| 文件 | 说明 |
+| --- | --- |
+| `Dockerfile.service` | manage-service **运行时**镜像（上游是 golang 多阶段构建，见下方「为什么不用上游构建」） |
+| `Dockerfile.frontend` | manage-frontend 构建（基础镜像 `nginx:alpine`，含 Asia/Shanghai 时区） |
+| `Dockerfile.ai-service` | ai-service 运行镜像（三个二进制：server / diaglite / diagagent） |
+| `Dockerfile.agent` | manage-agent 运行镜像（alpine + 静态二进制） |
+| `frontend-context/` | 前端构建上下文（`dist/` + 43 版 `manage-console.conf`） |
+| `service-dist/` | 后端构建上下文（`server` 二进制 + `configs/`） |
+| `ai-dist/` | ai-service 构建上下文（三个 arm64 二进制） |
+| `agent-dist/` | manage-agent 构建上下文（arm64 静态二进制） |
+| `k8s/base/` | 43 适配清单：镜像名换成本地 tag、Service 改 NodePort、去掉 catch-all Ingress、43 版 nginx 配置、agent DaemonSet |
+| `k8s/secret.yaml` | 本机 openssl 生成的密钥（JWT / admin 口令 / agent 注册令牌），**勿外传**（已被 .gitignore 排除） |
+| `k8s/agent-config.template.yaml` | agent 配置模板（`__AGENT_REGISTER_TOKEN__` 由 deploy.sh 渲染进 Secret） |
+| `import-images.sh` | 逐节点离线导图（docker save → kubectl cp → k3s ctr images import） |
+| `deploy.sh` | `apply` / `restart` / `status` / `logs` |
+
+## 部署形态
+
+- 命名空间：`manage`
+- 控制面：`manage-service`（NodePort **30897**），SQLite 落在 PVC `manage-data`（20Gi，local-path）
+- 控制台：`manage-frontend`（NodePort **30896**），nginx 反代 `/api`、`/repo`、`/ai/` 到后端
+- AI 助手：`ai-service`（ClusterIP 18000），与控制面共用同一个 `AUTH_JWT_SECRET`
+- 节点 agent：`manage-agent` DaemonSet，**每节点一个 Pod**，三节点全部 Running 并已注册
+- 镜像：`docker.io/tuxbuddy/manage-{service,frontend,ai-service,agent}:k3s43`，
+  `imagePullPolicy: Never`（离线镜像，绝不回源）
+- 选 SQLite 而非 MySQL overlay：overlay 需要 mysql:8.4 镜像，43 拉不到（基线 SQLite 无外部依赖）
+
+### manage-agent 的容器化适配
+
+上游把 agent 设计成「宿主机级组件」（systemd 常驻、需要看到宿主机的网卡/进程/文件系统）。
+43 没有可用 registry，镜像只能离线导入，因此用 privileged DaemonSet 承载：
+
+| 手段 | 作用 |
+| --- | --- |
+| `hostNetwork: true` | agent 看到宿主机网卡，上报真实节点 IP/MAC |
+| `hostPID: true` | 任务/运维能看宿主进程 |
+| `unshare --uts` + `hostname $NODE_NAME` | 新建 UTS 命名空间把 hostname 设成**真实节点名**（否则上报的是 Pod 名）。busybox 自带 unshare/hostname，Alpine 基础镜像即可 |
+| 挂载宿主 `/etc/os-release`、`/etc/machine-id` | 上报真实 OS（Ubuntu 24.04）与稳定 uuid |
+| 挂载宿主 `/opt/ocm-agent`、`/`→`/host` | 数据目录持久化；仓库配置落到宿主机 `/host/etc/...` |
+| `control_plane.enabled: true` | 走 HTTP 控制面（`http://manage-service.manage.svc.cluster.local:18080`），不建 TCP 帧连接 |
+
+高危开关**全部保持关闭**：`execute_commands`、`enable_ops`、`allow_upgrade`、`allow_restart`、
+`allow_package_install`、`allow_plugin_management`、`enable_metrics`、`enable_inventory`。
+
+## 访问
+
+- 控制台：<http://10.60.226.43:30896/>
+- 控制面 API：<http://10.60.226.43:30897/api/v1/...>
+- 公开镜像源：<http://10.60.226.43:30897/repo/...>
+- 登录账号 `admin`，初始口令见 `k8s/secret.yaml` 的 `ADMIN_INITIAL_PASSWORD`（首次登录后请改密）
+
+## 为什么不用上游构建方式
+
+| 上游做法 | 43 环境的问题 | 本套件做法 |
+| --- | --- | --- |
+| `FROM golang:1.26-alpine` 多阶段构建 | 本机 docker.io 拉 golang 基础镜像长时间停滞，构建卡死 | 本机直接交叉编译：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`（sqlite 驱动是纯 Go 的 glebarez/sqlite，不需要 cgo） |
+| agent 用 `CGO_ENABLED=1` + musl 编译（依赖 mattn/go-sqlite3） | 本机没有 linux/arm64 交叉 C 工具链 | 在 `golang:1.25-alpine` 容器里原生构建（容器本身就是 arm64），产出 `-extldflags -static` 静态二进制 |
+| `GOPROXY` 默认 proxy.golang.org | 本机 proxy.golang.org 不通；`direct` 回源 github.com 也会卡住 | manage-service 用 `GOPROXY=https://mirrors.aliyun.com/goproxy,direct`；agent 用 `https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct` |
+| 前端基础镜像 `opencloudos9-minimal` + `dnf install nginx` | arm64 可用性与 dnf 源可达性都未验证；其 `entrypoint.sh` 会 `cp` 覆盖 `k8s` 用 ConfigMap subPath 只读挂载的 `nginx.conf` | `nginx:alpine`（arm64 官方镜像）+ 镜像内置同一份 43 版 `manage-console.conf`；k8s 仍用 ConfigMap 覆盖 |
+| 上游已改为 Helm chart（`k8s/manage`，chart-v0.2.0） | chart 的主 Service 固定 ClusterIP、没有 NodePort 开关；本机无 helm；既有 PVC/Service 无 helm 归属标签，helm install 会拒绝接管（删 PVC 会丢 SQLite 数据） | 继续用本套件适配清单，把 chart 的配置/模板变化同步进来 |
+| `k8s/base/ingress.yaml`（无 host 的 catch-all） | 会抢占整集群默认入口，且 ingress-nginx ClusterIP 在办公网不可达 | 删除该文件，Service 改 NodePort |
+
+## 重新构建与部署
+
+```bash
+cd ../manage-frontend
+npm ci && npm run build                       # 出 dist/
+rm -rf ../manage-deploy-k3s43/frontend-context/dist
+cp -R dist ../manage-deploy-k3s43/frontend-context/dist
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.frontend \
+  -t docker.io/tuxbuddy/manage-frontend:k3s43 ../manage-deploy-k3s43/frontend-context
+
+cd ../manage-service
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -ldflags "-s -w \
+    -X github.com/oekit/core/version.Version=ec68092 \
+    -X github.com/oekit/core/version.BuildCommit=ec68092b2304c993b78b7db4a823d247e45b0ad4" \
+  -o ../manage-deploy-k3s43/service-dist/server ./cmd/server
+cp -R configs/. ../manage-deploy-k3s43/service-dist/configs/
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.service \
+  -t docker.io/tuxbuddy/manage-service:k3s43 ../manage-deploy-k3s43/service-dist
+
+# ai-service：三个二进制
+cd ../ai-service
+for b in server:ai-service diaglite:diaglite diagagent:diagagent; do
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+  GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -trimpath -o ../manage-deploy-k3s43/ai-dist/${b#*:} ./cmd/${b%%:*}; done
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.ai-service \
+  -t docker.io/tuxbuddy/ai-service:k3s43 ../manage-deploy-k3s43/ai-dist
+
+# manage-agent：musl + cgo 静态二进制（容器即 arm64，无需交叉工具链）
+cd ../manage-agent
+docker volume create manage-go-mod-cache   # 复用模块缓存，避免每次重下依赖
+docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
+  -v manage-go-mod-cache:/go/pkg/mod \
+  -v ../manage-deploy-k3s43/agent-dist:/out \
+  -e GOTOOLCHAIN=local -e CGO_ENABLED=1 \
+  -e GOPROXY='https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct' \
+  -e GOSUMDB=sum.golang.google.cn \
+  docker.m.daocloud.io/library/golang:1.25-alpine \
+  sh -c 'apk add --no-cache gcc musl-dev && go build -trimpath -tags osusergo,netgo \
+    -ldflags "-s -w -extldflags -static -X gitee.com/OpenCloudOS/ocmanager/tms/pkg/version.Version=0.1.0" \
+    -o /out/ocm-agent ./cmd/ocm-agent'
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.agent \
+  -t docker.io/tuxbuddy/manage-agent:k3s43 ../manage-deploy-k3s43/agent-dist
+
+bash ../manage-deploy-k3s43/import-images.sh   # 四个镜像灌到三个节点
+bash ../manage-deploy-k3s43/deploy.sh apply    # 应用清单（ConfigMap 变更在这里生效）
+bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 + pullPolicy Never，需显式重启
+```
+
+**镜像 tag 固定（`:k3s43`）时，重新导入镜像不会自动触发滚动更新**（Pod 模板没变），
+必须显式 `deploy.sh restart`；ConfigMap / Secret 变更同样需要重启才会被进程读到。
+
+## 踩坑记录（43 环境特有）
+
+1. **containerd 会 GC 掉没被容器引用的镜像**：`alpine:3.20` 就这么消失过，导致导入 Pod 退回
+   registry 拉取 → ImagePullBackOff（节点无出网）。`import-images.sh` 因此改为
+   **强制 `imagePullPolicy: Never` + 候选基础镜像逐个快速回退**
+   （`manage-service:k3s43` → `nginx:1.27-alpine` → `postgres:16-alpine` → `busybox:1.36` → `alpine:3.20`），
+   缺失时立即 ErrImageNeverPull，而不是干等 registry 超时。
+2. **浅克隆会漏提交**：`manage` 仓用 `--depth` 克隆时，`git fetch` 偶尔被 SSH 超时打断而
+   没更新 `origin/main`。判断是否最新要用 `git ls-remote` 直接比远端 HEAD。
+3. **导图包必须带镜像 ID**：早期按镜像名固定包名（`..._k3s43.tar.gz`），镜像重建后
+   `[ -f "$tgz" ]` 命中上一轮的旧包 → 节点 tag 没更新、Pod 仍跑旧镜像，而且 `imageID`
+   看不出差别（同一 Dockerfile 的 config digest 会变，容易被误判）。现在包名带镜像 ID
+   （`..._<id12>.tar.gz`），镜像一变必然重新导出。
+4. **验证导入是否真的生效**：比对节点 containerd 的 digest 与本机镜像 digest，
+   而不是只看 Pod 的 `imageID`：
+   ```bash
+   kubectl --context k3s43 -n manage exec <导入Pod> -- \
+     /usr/local/bin/k3s ctr images ls 2>/dev/null | grep manage-frontend | awk '{print $1, $3}'
+   docker image inspect docker.io/tuxbuddy/manage-frontend:k3s43 --format '{{.Id}}'
+   ```
+   两边 digest 一致才算导到位；随后 `deploy.sh restart` 才会让 Pod 用上新镜像。
+5. GitHub SSH 通道时通时不通（本次多次 `Connection to ... port 22: Operation timed out`），
+   克隆/拉取要带重试；判断是否最新要用 `git ls-remote` 直接比远端 HEAD。
+6. **agent 的 `tms/proto` 依赖曾经拉不到**：`gitee.com/OpenCloudOS/ocmanager/tms/proto` 报
+   `invalid version: unknown revision 10fa3415a2cc`。真实原因是 **goproxy.cn / 腾讯云 / 华为云
+   代理都能取到该模块**（gitee 仓库本身也是公开可匿名 clone 的），当时是瞬时网络故障叠加代理回退策略不对。
+   现在统一用 `GOPROXY=https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct`。
+   万一代理仍失败：`git clone https://gitee.com/OpenCloudOS/ocmanager.git` 后用 `replace` 指向本地路径。
+7. **agent 需要 cgo（mattn/go-sqlite3），本机没有 arm64 交叉 C 工具链**：
+   在 `golang:1.25-alpine` 容器里构建（容器本身就是 arm64），`-extldflags -static` 产出静态二进制，
+   同一份产物可跑在 glibc（Ubuntu 24.04 节点）与 musl 上。
+8. **容器里的 hostname 不是节点名**：agent 用 `os.Hostname()` 上报资产名，Pod 名会带 hash 后缀。
+   解法是容器内 `unshare --uts` 新建 UTS 命名空间再 `hostname $NODE_NAME`（Downward API 取 `spec.nodeName`），
+   busybox 自带这两个 applet，无需额外镜像依赖。
+
+## 把节点关联进控制台（部门 / 环境 / 主机）
+
+控制台的三层归属是：**部门（= project）→ 环境（= cluster）→ 主机（= agent）**。
+注意控制台界面上叫「创建部门」，实际调的是 `POST /api/v1/projects`；
+`/api/v1/departments` 是另一套「组织架构」树，与主机列表无关。
+
+本环境已执行过的完整流程（可复现）：
+
+```bash
+# 令牌：admin 登录控制台拿 JWT
+TOKEN=$(curl -sS -X POST http://10.60.226.43:30896/api/v1/auth/login \
+  -H 'Content-Type: application/json' -d '{"username":"admin","password":"<口令>"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["token"])')
+
+# 1) 建部门（=project）→ 返回 project id
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"43集群","en_name":"k3s43","description":"k3s43 三节点集群"}'
+
+# 2) 建环境（=cluster）→ 返回 cluster id
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects/1/clusters \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"k3s43","description":"Ubuntu 24.04 aarch64 三节点"}'
+
+# 3) 把 agent 关联进环境（用完整 agent_uuid，不能用截断的前缀）
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects/1/cluster-instance-mappings \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cluster_id":1,"instance":{"agent_uuid":"<完整 uuid>"}}'
+```
+
+`agent_uuid` 取自 `GET /api/v1/agents` 的 `agent_uuid` 字段（32 位），
+截断会报 `code:1004 agent not found`。
+
+本环境结果：部门「43集群」(id=1)、环境 `k3s43`(id=1)，三台节点全部 online，
+主机页显示 3 条、Agent 覆盖率 100%。
+
+## 本地补丁（相对上游 main）
+
+| 补丁 | 目标 | 说明 |
+| --- | --- | --- |
+| `patches/0001-overview-status-count.patch` | `manage-service` | 修 `/api/v1/projects/:id/overview` 的 `status_count` 语义，使控制台「在线/离线/初始化」正确显示 |
+| `patches/0002-agent-hardware-fields.patch` | `manage-service` | 注册接口接收并落库 `os_kernel` / `server_sub_type`（IDL + 生成模型 + handler + service 三处落库） |
+| `patches/0003-manage-agent-hardware.patch` | `manage-agent` | agent 采集宿主内核版本与设备类型（physical/virtual）并在注册时上报 |
+| `patches/0004-manage-frontend-device-type-label.patch` | `manage-frontend` | 「设备类型」列显示中文（虚拟机/物理机/容器），映射统一收敛到 `@/manage/terms` |
+| `patches/0005-manage-frontend-ai-delta-compat.patch` | `manage-frontend` | SSE 增量字段 `content/delta` 双兼容，修复助手回复不显示（提交 `6cc9796`，已推送） |
+
+应用方式（在上游 clone 里）：
+
+```bash
+cd ../manage-service
+git apply ../manage-deploy-k3s43/patches/0001-overview-status-count.patch
+gofmt -w internal/app/instance/service.go
+```
+
+补丁只改后端，**不需要重建前端镜像**。版本号编成 `ec68092-p1`
+（`/version` 可查），以便与纯上游的 `ec68092` 区分：
+
+```bash
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -ldflags "-s -w \
+    -X github.com/oekit/core/version.Version=ec68092-p1 \
+    -X github.com/oekit/core/version.BuildCommit=ec68092b2304c993b78b7db4a823d247e45b0ad4+p1" \
+  -o ../manage-deploy-k3s43/service-dist/server ./cmd/server
+```
+
+> 升级上游代码时注意：`git pull` 前先确认这个补丁是否已被上游修复，
+> 若已修复就 `git checkout -- internal/app/instance/service.go` 丢弃本地改动。
+
+### AI 助手接口前缀变更（新基线踩坑）
+
+新基线把 AI 助手接口从 `/api/v2/ocai/*` 改名为 **`/api/v2/ai/*`**，而且前端是**同源直连**
+（不再走 `/ai/` 前缀）。43 的 nginx 必须显式反代这个前缀，否则请求会落到
+`location /api/` 打到 manage-service（那里没有该路由）→ 页面报 404、控制台 console 有
+`请求失败（404）`：
+
+```nginx
+location /api/v2/ai/ {
+    proxy_pass http://ai-service:18000;   # 注意不要带结尾斜杠，保持路径原样
+    proxy_buffering off;                  # SSE 流式
+    proxy_read_timeout 600s;
+}
+```
+
+该段已加进 `k8s/base/manage-console.nginx.conf` 与镜像内置的
+`frontend-context/nginx/manage-console.conf`（两份保持一致）。
+
+
+## AI 助手已接入办公网 LLM 网关
+
+| 项 | 值 |
+| --- | --- |
+| Base URL | `https://tokens.kylinos.cn/v1`（APISIX 3.12 网关） |
+| 默认模型 | `cec-ds-flash`（网关侧路由到 DeepSeek-V4.1-Flash），控制台显示名 CEC DeepSeek Flash |
+| 追加模型 | `cec-glm5.3`（经 `LLM_EXTRA_YAML` 注册，控制台显示名 CEC GLM-5.3） |
+| 凭据 | `k8s/secret.yaml` 的 `LLM_API_KEY` / `LLM_EXTRA_YAML`（**不入库**，经 Secret 注入） |
+| 管控面工具 | `MANAGER_BASE_URL=http://manage-service.manage.svc.cluster.local:18080`，`MANAGER_TOKEN` 留空 = 转发登录用户 JWT |
+
+**踩坑一：域名解析只在办公网/集群内可用。**
+`tokens.kylinos.cn` 在集群 Pod 内解析到 `10.44.100.108`，但在本机 macOS 上三个 DNS
+（内网 10.10.40.254 / 8.8.8.8 / 223.5.5.5）全部返回 **NXDOMAIN**。
+所以「本机 curl 测不通」不代表集群不通——务必在 Pod 里验证：
+
+```bash
+kubectl --context k3s43 -n manage exec deploy/ai-service -- \
+  sh -c 'getent hosts tokens.kylinos.cn && wget -q -S -O /dev/null https://tokens.kylinos.cn/v1/models'
+```
+
+证书链合法（Pod 内不跳过校验即 200），**不需要** `insecure_skip_verify`。
+
+**踩坑二：前端与 ai-service 的 SSE 字段不一致（已修）。**
+ai-service 对 `text` / `thinking` 事件发 `{"delta": "..."}`，而控制台流式消费端只读
+`jsonData.content`，症状是**助手气泡里只有「第 N 轮次」标题、正文和思考过程都不显示**，
+但接口 200、事件流本身完全正常。补丁 `0005` 改为 `content ?? delta` 双字段兼容。
+
+**验证过的链路**（均为真实调用）：
+
+| 检查 | 结果 |
+| --- | --- |
+| `GET /api/v2/ai/models` | 200，返回 cec-ds-flash + cec-glm5.3 |
+| `GET /api/v2/ai/health` | 200，`oc_manager.enabled=true` |
+| 非流式 `/chat` | 200，内容正常，cec-ds-flash 约 0.6s |
+| SSE 流式 `/chat` | `text` 增量 → `token_usage` → `done` 正常 |
+| 工具调用 | 模型自动调 `ocm_describe_instance(ip=10.60.226.43)`，返回真实资产（主机名/内核/设备类型） |
+| 控制台界面 | 发消息后正文与「已完成思考」均正常渲染，无 console 错误、无失败请求 |
+
+### 仓库运维「AI 分析」接入（manage-service 侧）
+
+仓库 AI 分析**不走 ai-service**，而是 manage-service 自己直接调 OpenAI 兼容接口
+（`internal/app/ai`，请求 `{AI_BASE_URL}/v1/chat/completions`）。因此需要给
+manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个上游网关：
+
+| 变量 | 值 | 说明 |
+| --- | --- | --- |
+| `AI_BASE_URL` | `https://tokens.kylinos.cn` | **不带 `/v1`**（代码会自己拼 `/v1/chat/completions`；写成 `.../v1` 会变成 `/v1/v1/...`） |
+| `AI_API_KEY` | Secret `manage-secrets/LLM_API_KEY` | 与 ai-service 共用同一把密钥，不落明文 |
+| `AI_MODEL` | `cec-ds-flash` | 网关路由到 DeepSeek-V4.1-Flash |
+| `AI_TIMEOUT_SEC` | `60` | 单次分析后端超时 |
+
+两点实测结论：
+
+1. **前端必须放宽超时**：全局 axios 超时是 20s，而一次真实分析耗时 **28~32s**，
+   UI 会直接报 `timeout of 20000ms exceeded`（后端其实成功了）。前端已对
+   `/repositories/:id/ai-analysis` 单独设置 180s 超时。
+2. **删除仓库要级联清理分析历史**：`repository_ai_analyses` 每行含问题+回答全文，
+   早期仓库删除不会清它，会一直留孤儿数据；现在 `Service.Delete` 会级联删除。
+
+未配置时接口返回 `503 AI is not configured (set AI_BASE_URL)`，控制台会提示
+「控制面未配置仓库 AI 分析服务…；AI 智能助手走 ai-service，不受影响」。
+
+
+## 已知边界
+
+- **控制台「主机」页需要部门归属才会显示节点**：控制台主机页按「部门/项目」作用域取数
+  （`HostList.vue` 里 `if (!projectId.value) return;`），全新安装时 `/api/v1/projects` 为空
+  ⇒ 页面显示「暂无数据」，即使 agent 已注册成功。**已在本环境创建并关联**（见下节）。
+- **控制台「在线/离线/初始化」恒为 0 —— 已修复**：上游后端 `Overview.StatusCount`
+  填的是**准入状态**聚合（`{allowed, blocked}`），而前端 `HostList.vue` 与老版
+  `list.vue` 都读 `status_count.online` / `.offline` / `.init`，key 对不上 ⇒ 恒渲染 0。
+  已打本地补丁 `patches/0001-overview-status-count.patch`（版本号记作 `ec68092-p1`）：
+  `status_count` 改为 `{init, online, offline}`，并新增 `init_count` 字段与老页面约定对齐
+  （`init` = 已录入但未安装 agent，等价 `agent_missing_count`）。修复后控制台显示
+  「初始化 0 / 在线 3 / 离线 0」。
+- **物理机/虚拟机与内核版本 —— 已修复**：agent 0.1.1 起在注册时上报 `os_kernel` 与
+  `server_sub_type`。探测方式：
+  - 内核：读 `/proc/sys/kernel/osrelease`（容器内即**宿主内核**，等价 `uname -r`），兜底解析 `/proc/version`；
+  - 设备类型：`/sys/hypervisor/type` → DMI `sys_vendor`/`product_name` 关键词（kvm/qemu/vmware/…）
+    → `/proc/cpuinfo` 的 `hypervisor` 标志；都读不到时返回 `unknown`（宁可不填，不误判成物理机）。
+  本环境三节点上报 `virtual` + `6.8.0-134-generic`，控制台显示「虚拟机 3 / 占比 100%」。
+  控制台「设备类型」列已按中文展示（虚拟机/物理机/容器），映射统一在
+  `src/manage/terms.ts` 的 `deviceTypeLabel()`，主机列表与主机详情共用，避免两处文案漂移。
+  ⚠ 后端为接收这两个字段改了 `gen/` 生成代码（`RegisterAgentReq` 加两个仅用于 HTTP 绑定的字段）
+  与 `idl/http/agent.proto`。若上游重新生成 pb，这里的字段需要重新补齐。
+- **接口时间格式变化**：新基线把 `last_seen_at` / `created_at` 等字段从 Unix 秒改成
+  RFC3339 字符串（带纳秒）。控制台 `formatTime` 兼容两种形态，页面正常；
+  但自己写脚本读接口时要按字符串解析。
+- **ai-service 未配置 LLM 上游**：`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 为空，
+  服务与页面可用，但对话接口返回「未配置」。要在 `k8s/base/ai-service.yaml` 的 ConfigMap 里补。
+  manage-service 自身的 OCAI（`ocai.base_url` / `api_key`）同样为空。
+- **agent 的仓库刷新命令在容器内执行**：仓库配置文件能正确落到宿主机（`/host/etc/yum.repos.d/...`），
+  但 `dnf makecache` / `apt-get update` 跑在容器里，刷不了宿主机的包缓存（容器化固有限制）。
+  仓库下发链路目前**只做过代码级核对**（路径白名单在 join root 之前校验），未在 43 上实际下发过仓库。
+- **agent 配置文件热加载失效**：agent 启动时 DEBUG 级别报 `fsnotify.NewWatcher err: too many open files`。
+  实测宿主 inotify 实例已达 **135 个**（`/proc/sys/fs/inotify/max_user_instances=128`，按 UID 计数，
+  k3s/containerd/kubelet 等 root 进程占满），fsnotify 拿不到新实例 → 文件监听没起来。
+  该报错非致命（注册与心跳正常），但**改 agent 配置后必须 `deploy.sh restart`**，不能等自动重载。
+- **登录防爆破 / OCAI 限流已生效**：manage-service `ec68092` 实现了
+  `auth.login_lockout_*`（5 次 / 10 分钟窗口 / 锁 15 分钟）与 `ocai.rate_qps`，
+  配置已随 ConfigMap 下发。⚠ 连续输错 5 次会把 admin 锁 15 分钟。
+- **仓库元数据未签名**：服务日志有 `REPOSITORY_SIGNING_KEY_FILE is not set` 告警，
+  发布出来的仓库元数据**未签名**。要签名需挂载签名密钥文件并设 `REPOSITORY_SIGNING_KEY_FILE`。
+- **overlays/mysql、overlays/clickhouse 在 43 不可用**（依赖 registry 镜像）。
+- 节点重启或 k3s 重装后需重跑 `import-images.sh`（镜像只存在于 containerd 的本地 content store）。
+- 容器时区：**前端**为 Asia/Shanghai（与上游一致）；**服务端**为 UTC（上游 Dockerfile 同样未设 TZ）。
+  接口返回的时间戳是 Unix 秒（如 `created_at: 1796650736`），控制台按浏览器本地时区渲染，不受影响。

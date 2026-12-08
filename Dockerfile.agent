@@ -1,0 +1,20 @@
+# manage-agent —— 43 集群适配镜像。
+#
+# 上游 manage-agent/Dockerfile 在 golang:1.25-alpine 里用 musl + CGO_ENABLED=1 编译
+# （agent 依赖 SQLite，必须 cgo）。43 环境的节点拉不到任何镜像，所以本机先在
+# golang:1.25-alpine 容器里交叉产出静态二进制（-extldflags -static，跨 glibc/musl 通用），
+# 再打成运行镜像，逐节点离线灌入 containerd。
+#
+# 构建：
+#   docker build --platform linux/arm64 -f Dockerfile.agent \
+#     -t docker.io/tuxbuddy/manage-agent:k3s43 agent-dist
+FROM alpine:3.19
+
+COPY ocm-agent /usr/local/bin/ocm-agent
+
+# busybox 自带 unshare/hostname：容器内新建 UTS 命名空间并把 hostname 设成节点名，
+# 这样 agent 上报的资产名是真实节点名，而不是 Pod 名（Pod 名会带 hash 后缀）。
+RUN mkdir -p /opt/ocm-agent/data /opt/ocm-agent/var /opt/ocm-agent/plugin-conf
+
+ENTRYPOINT ["/usr/local/bin/ocm-agent"]
+CMD ["-config", "/etc/ocm-agent/config.yaml"]

@@ -1,0 +1,43 @@
+diff --git a/src/pages/ai/pages/Chat.vue b/src/pages/ai/pages/Chat.vue
+index 301105a..4033980 100755
+--- a/src/pages/ai/pages/Chat.vue
++++ b/src/pages/ai/pages/Chat.vue
+@@ -1651,11 +1651,14 @@ const handleData = async (
+               }
+ 
+               // thinking：有未闭合段则追加；否则新起一段（多轮思考互不合并）
+-              if (currentEventType === 'thinking' && typeof jsonData.content === 'string') {
++              // 兼容两种增量字段：ai-service 端 SSE 发的是 delta，历史 parts 用的是 content。
++              const thinkingChunk =
++                typeof jsonData.content === 'string' ? jsonData.content : jsonData.delta;
++              if (currentEventType === 'thinking' && typeof thinkingChunk === 'string') {
+                 const idx = findLastOpenThinkingIndex(lastItem.content);
+                 if (idx >= 0) {
+                   const thinkingBlock = lastItem.content[idx];
+-                  const newText = (thinkingBlock.data?.text || '') + jsonData.content;
++                  const newText = (thinkingBlock.data?.text || '') + thinkingChunk;
+                   lastItem.content[idx] = {
+                     ...thinkingBlock,
+                     data: { ...thinkingBlock.data, text: newText },
+@@ -1667,7 +1670,7 @@ const handleData = async (
+                     collapsed: false,
+                     data: {
+                       title: '思考中...',
+-                      text: jsonData.content,
++                      text: thinkingChunk,
+                     },
+                   });
+                 }
+@@ -1676,8 +1679,10 @@ const handleData = async (
+               }
+ 
+               // text：仅更新对话区 markdown，不写入进展面板（进展只跟工具等需要侧栏展示的事件）
+-              if (currentEventType === 'text' && typeof jsonData.content === 'string') {
+-                const chunk = jsonData.content;
++              // 同上：ai-service 发 delta，这里兼容 content/delta 两种字段。
++              const textDelta = typeof jsonData.content === 'string' ? jsonData.content : jsonData.delta;
++              if (currentEventType === 'text' && typeof textDelta === 'string') {
++                const chunk = textDelta;
+                 const hasAnswerContent = chunk.length > 0;
+                 if (hasAnswerContent && !isThinkingComplete) {
+                   isThinkingComplete = true;

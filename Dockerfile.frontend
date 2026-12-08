@@ -1,0 +1,20 @@
+# manage-frontend 镜像构建（43 集群 arm64 适配版）
+# 与上游 manage-frontend/deploy/Dockerfile 的差异：
+#   1) 基础镜像用 nginx:alpine（上游 opencloudos9-minimal 的 arm64 可用性未验证，
+#      且其 entrypoint.sh 会覆盖 /etc/nginx/nginx.conf，与 k8s 用 ConfigMap
+#      subPath 挂载只读 nginx.conf 的方式冲突）
+#   2) k8s 部署会用 ConfigMap 覆盖 nginx.conf，镜像内也内置同一份，双向可用
+FROM nginx:alpine
+
+# 与上游 deploy/Dockerfile 一致：容器时区设为 Asia/Shanghai
+RUN apk --no-cache add tzdata \
+    && rm -f /etc/localtime \
+    && ln -s /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+
+ENV TZ=Asia/Shanghai
+
+COPY dist /usr/share/nginx/html
+COPY nginx/manage-console.conf /etc/nginx/nginx.conf
+
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]

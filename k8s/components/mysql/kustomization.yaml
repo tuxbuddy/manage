@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - mysql.yaml
+
+# 把 manage-service 的 DB_* 环境变量切到 MySQL（注意 DB_NAME 同步改为 manage）
+patches:
+  - path: patch-env.yaml

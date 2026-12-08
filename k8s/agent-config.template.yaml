@@ -1,0 +1,67 @@
+# manage-agent 配置 —— 43 集群（k3s43）适配。
+# 由 deploy.sh 把 __AGENT_REGISTER_TOKEN__ 渲染进 Secret manage-agent-config（不落明文到仓库）。
+#
+# 与上游 config.yaml.example 的差异：
+#   gateway_addrs 为空 → 走 HTTP 控制面模式（manage-service 直连），不建立 TCP 帧连接
+#   base_url 指向集群内 Service DNS（Pod 内 DNS 可用；节点无出网 DNS 也不影响）
+#   repo_apply_root / ops_apply_root 指向 /host（容器内挂载的宿主机根目录）
+#   execute_commands / enable_ops / allow_* / enable_metrics / enable_inventory 全关
+gateway_addrs: []
+heartbeat_interval_sec: 60
+
+data_dir: /opt/ocm-agent/data
+plugins_conf_dir: /opt/ocm-agent/plugin-conf
+
+cgroup:
+  enabled: false
+  cpu_percent: 50
+  memory_mb: 256
+  cgroup_path: /sys/fs/cgroup/ocm-agent
+
+log:
+  level: info
+  output: stdout
+
+collector:
+  enabled: false
+  interval_sec: 30
+  payload_bytes: 0
+
+fingerprint:
+  prefer_iface: ""
+
+taskrunner:
+  workdir_ttl_sec: 86400
+  workdir_cleanup_interval_sec: 0
+
+control_plane:
+  enabled: true
+  base_url: "http://manage-service.manage.svc.cluster.local:18080"
+  register_token: "__AGENT_REGISTER_TOKEN__"
+  agent_token: ""
+  ca_file: ""
+  client_cert_file: ""
+  client_key_file: ""
+  insecure_skip_verify: false
+  heartbeat_interval_sec: 60
+  apply_repositories: true
+  repo_apply_root: "/host"
+  state_file: "/opt/ocm-agent/data/http-agent-state.json"
+  execute_commands: false
+  command_poll_interval_sec: 5
+  command_workers: 2
+  command_work_dir: ""
+  command_max_output_bytes: 262144
+  enable_ops: false
+  ops_poll_interval_sec: 10
+  ops_apply_root: "/host"
+  allow_upgrade: false
+  allow_restart: false
+  allow_package_install: false
+  allow_plugin_management: false
+  plugin_socket: "/opt/ocm-agent/var/chan.sock"
+  enable_metrics: false
+  metrics_interval_sec: 60
+  enable_inventory: false
+  inventory_interval_sec: 21600
+  artifact_dir: ""

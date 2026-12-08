@@ -1,0 +1,138 @@
+diff --git a/gen/http/handler/agent/agent_service.go b/gen/http/handler/agent/agent_service.go
+index 501bf35..c6c4490 100644
+--- a/gen/http/handler/agent/agent_service.go
++++ b/gen/http/handler/agent/agent_service.go
+@@ -77,15 +77,17 @@ func RegisterAgent(ctx context.Context, c *app.RequestContext) {
+ 		registerToken = ""
+ 	}
+ 	result, err := appagent.NewService().RegisterWithOptions(ctx, appagent.RegisterInput{
+-		AgentUUID:    req.AgentUuid,
+-		Hostname:     req.Hostname,
+-		IP:           req.Ip,
+-		MAC:          req.Mac,
+-		OSName:       req.OsName,
+-		OSFamily:     req.OsFamily,
+-		OSVersionID:  req.OsVersionId,
+-		Arch:         req.Arch,
+-		AgentVersion: req.AgentVersion,
++		AgentUUID:     req.AgentUuid,
++		Hostname:      req.Hostname,
++		IP:            req.Ip,
++		MAC:           req.Mac,
++		OSName:        req.OsName,
++		OSFamily:      req.OsFamily,
++		OSVersionID:   req.OsVersionId,
++		OSKernel:      req.OsKernel,
++		ServerSubType: req.ServerSubType,
++		Arch:          req.Arch,
++		AgentVersion:  req.AgentVersion,
+ 	}, appagent.RegisterOptions{RegisterToken: registerToken})
+ 	if err != nil {
+ 		resp.Fail(ctx, c, err)
+diff --git a/gen/http/model/agent/agent.pb.go b/gen/http/model/agent/agent.pb.go
+index 983f678..76333ca 100644
+--- a/gen/http/model/agent/agent.pb.go
++++ b/gen/http/model/agent/agent.pb.go
+@@ -342,6 +342,10 @@ type RegisterAgentReq struct {
+ 	OsVersionId  string `protobuf:"bytes,7,opt,name=os_version_id,json=osVersionId,proto3" form:"os_version_id" json:"os_version_id,omitempty"`
+ 	Arch         string `protobuf:"bytes,8,opt,name=arch,proto3" form:"arch" json:"arch,omitempty"`
+ 	AgentVersion string `protobuf:"bytes,9,opt,name=agent_version,json=agentVersion,proto3" form:"agent_version" json:"agent_version,omitempty"`
++	// OsKernel / ServerSubType 由 agent 注册时上报；仅用于 HTTP 绑定，
++	// 不参与 protobuf 序列化（该请求消息只走 HTTP）。
++	OsKernel      string `form:"os_kernel" json:"os_kernel,omitempty"`
++	ServerSubType string `form:"server_sub_type" json:"server_sub_type,omitempty"`
+ 	// register_token 为一次性注册令牌（也可通过 X-Register-Token 头传递）；
+ 	// 配置了共享 register token 时，二者至少一个有效。
+ 	RegisterToken string `protobuf:"bytes,10,opt,name=register_token,json=registerToken,proto3" form:"register_token" json:"register_token,omitempty"`
+diff --git a/idl/http/agent.proto b/idl/http/agent.proto
+index c524191..edd40bb 100644
+--- a/idl/http/agent.proto
++++ b/idl/http/agent.proto
+@@ -63,6 +63,10 @@ message RegisterAgentReq {
+     // register_token 为一次性注册令牌（也可通过 X-Register-Token 头传递）；
+     // 配置了共享 register token 时，二者至少一个有效。
+     string register_token = 10 [(api.body) = "register_token"];
++    // os_kernel 为宿主内核版本，server_sub_type 为设备类型
++    // （physical / virtual / unknown，控制台据此统计物理机与虚拟机）。
++    string os_kernel = 11 [(api.body) = "os_kernel"];
++    string server_sub_type = 12 [(api.body) = "server_sub_type"];
+ }
+ 
+ message RegisterAgentResp {
+diff --git a/internal/app/agent/service.go b/internal/app/agent/service.go
+index 72b2b87..e711cba 100644
+--- a/internal/app/agent/service.go
++++ b/internal/app/agent/service.go
+@@ -74,15 +74,19 @@ func NewService() *Service {
+ 
+ // RegisterInput 节点注册入参。
+ type RegisterInput struct {
+-	AgentUUID    string
+-	Hostname     string
+-	IP           string
+-	MAC          string
+-	OSName       string
+-	OSFamily     string
+-	OSVersionID  string
+-	Arch         string
+-	AgentVersion string
++	AgentUUID   string
++	Hostname    string
++	IP          string
++	MAC         string
++	OSName      string
++	OSFamily    string
++	OSVersionID string
++	// OSKernel / ServerSubType 由 agent 注册时上报：内核版本用于资产展示与排查，
++	// ServerSubType 决定控制台「物理机 / 虚拟机」统计（physical / virtual / unknown）。
++	OSKernel      string
++	ServerSubType string
++	Arch          string
++	AgentVersion  string
+ }
+ 
+ // View 返回给接口层的节点视图，Online 为服务端推导值。
+@@ -204,6 +208,7 @@ func (s *Service) RegisterWithOptions(ctx context.Context, in RegisterInput, opt
+ 			"auth_token_hash":   authHash,
+ 			"auth_token_prefix": authPrefix,
+ 		}
++		applyHardwareFields(fields, in)
+ 		if err := s.repo.UpdateRegistration(ctx, existing.ID, fields); err != nil {
+ 			return nil, wrapDBError(err)
+ 		}
+@@ -242,6 +247,7 @@ func (s *Service) RegisterWithOptions(ctx context.Context, in RegisterInput, opt
+ 			"auth_token_hash":   authHash,
+ 			"auth_token_prefix": authPrefix,
+ 		}
++		applyHardwareFields(fields, in)
+ 		if err := s.repo.UpdateRegistration(ctx, byMAC.ID, fields); err != nil {
+ 			return nil, wrapDBError(err)
+ 		}
+@@ -261,6 +267,8 @@ func (s *Service) RegisterWithOptions(ctx context.Context, in RegisterInput, opt
+ 		OSName:          in.OSName,
+ 		OSFamily:        in.OSFamily,
+ 		OSVersionID:     in.OSVersionID,
++		OSKernel:        in.OSKernel,
++		ServerSubType:   in.ServerSubType,
+ 		Arch:            in.Arch,
+ 		AgentVersion:    in.AgentVersion,
+ 		AgentInstalled:  true,
+@@ -300,6 +308,18 @@ func (s *Service) finishRegister(ctx context.Context, agentID uint64, view *View
+ 	return result, nil
+ }
+ 
++// applyHardwareFields 把 agent 上报的内核版本与设备类型合并进更新字段。
++// 只在非空时覆盖：老版本 agent 不上报这两项，若直接用空值覆盖会把
++// 控制台手工填写的「设备类型」「内核版本」清空。
++func applyHardwareFields(fields map[string]any, in RegisterInput) {
++	if v := strings.TrimSpace(in.OSKernel); v != "" {
++		fields["os_kernel"] = v
++	}
++	if v := strings.TrimSpace(in.ServerSubType); v != "" {
++		fields["server_sub_type"] = v
++	}
++}
++
+ func tokenID(row *model.AgentRegisterToken) uint64 {
+ 	if row == nil {
+ 		return 0

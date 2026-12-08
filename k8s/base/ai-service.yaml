@@ -1,0 +1,187 @@
+# ai-service（AI 助手）——43 集群适配。
+#
+# 与上游 manage 仓 docker/compose.yaml 的 ai-service 服务对应；上游 k8s chart 暂未包含该组件。
+# 关键点：
+#   1) 必须与 manage-service 用同一个 AUTH_JWT_SECRET：控制台把登录 token 通过 /ai/ 反代透传，
+#      ai-service 用同一密钥校验（默认不校验 issuer，AUTH_ISSUER 留空）。
+#   2) Service 名必须叫 ai-service、端口 18000 —— 上游 nginx 的 /ai/ 反代按这个名字解析。
+#   3) LLM_* 为空时服务可正常启动，但对话接口返回「未配置」（需在 ConfigMap/Secret 里补）。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ai-data
+  namespace: manage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ai-service-config
+  namespace: manage
+data:
+  config.yaml: |
+    app:
+      name: ai-service
+    server:
+      host: 0.0.0.0
+      port: 18000
+      mode: release
+      read_timeout: 120
+      write_timeout: 0        # 0 = 不限制（SSE 对话流）
+    database:
+      driver: sqlite
+      db_name: /var/lib/ai-service/data/ai-service.db
+    auth:
+      jwt_secret: ""        # 走环境变量 AUTH_JWT_SECRET（与 manage-service 同一密钥）
+      issuer: ""
+      token_ttl_hours: 24
+    llm:
+      base_url: ""          # OpenAI 兼容上游；为空时对话接口返回未配置
+      api_key: ""
+      model: ""
+      timeout_sec: 120
+      max_tool_hops: 8
+    integration:
+      manager_base_url: ""   # 管控面集成（ocm_* 工具）；为空=关闭
+      manager_token: ""
+      diaglite_base_url: ""
+      diagagent_base_url: ""
+    shutdown_timeout_sec: 10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: ai-service
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ai-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ai-service
+    spec:
+      securityContext:
+        fsGroup: 101           # 镜像内 ai 用户 gid=101；local-path 卷需按组授权才能写
+      containers:
+        - name: ai-service
+          image: tuxbuddy/ai-service:k3s43
+          imagePullPolicy: Never
+          env:
+            - name: SERVER_HOST
+              value: 0.0.0.0
+            - name: SERVER_PORT
+              value: "18000"
+            - name: SERVER_MODE
+              value: release
+            - name: CONFIG_PATH
+              value: /etc/ai/config.yaml
+            - name: DB_DRIVER
+              value: sqlite
+            - name: DB_NAME
+              value: /var/lib/ai-service/data/ai-service.db
+            - name: AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: AUTH_JWT_SECRET
+            - name: AUTH_ISSUER
+              value: ""
+            # 办公网 LLM 网关（APISIX）。域名仅在办公网/集群内解析，
+            # 证书链合法（Pod 内默认校验即可 200），无需 insecure_skip_verify。
+            - name: LLM_BASE_URL
+              value: https://tokens.kylinos.cn/v1
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: LLM_API_KEY
+            - name: LLM_MODEL
+              value: cec-ds-flash
+            # 模型在控制台里的展示标识（缺省名字是 "default"）
+            - name: LLM_NAME
+              value: cec-ds-flash
+            - name: LLM_DISPLAY_NAME
+              value: CEC DeepSeek Flash
+            - name: LLM_PROVIDER
+              value: kylinos
+            # DeepSeek 思考型模型会先消耗 reasoning token，给小了会出现 content 为空
+            - name: LLM_MAX_TOKENS
+              value: "4096"
+            # 追加模型（cec-glm5.3），YAML 形态见源码 internal/app/llm/registry.go
+            - name: LLM_EXTRA_YAML
+              valueFrom:
+                secretKeyRef:
+                  name: manage-secrets
+                  key: LLM_EXTRA_YAML
+            # 管控面集成：配置后助手获得 ocm_* 工具（查主机/IP/软件包/指标）。
+            # MANAGER_TOKEN 留空 = 转发当前登录用户的 JWT，按用户权限取数。
+            - name: MANAGER_BASE_URL
+              value: http://manage-service.manage.svc.cluster.local:18080
+            - name: MANAGER_TOKEN
+              value: ""
+          ports:
+            - name: http
+              containerPort: 18000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/ai-service
+            - name: config
+              mountPath: /etc/ai
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ai-data
+        - name: config
+          configMap:
+            name: ai-service-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  # 名字必须是 ai-service：上游 nginx 的 /ai/ 反代按此名 + 18000 解析
+  name: ai-service
+  namespace: manage
+  labels:
+    app.kubernetes.io/name: ai-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ai-service
+  ports:
+    - name: http
+      port: 18000
+      targetPort: http
