@@ -19,5 +19,9 @@ done
 perl -pi -e "s{\]\(\.\./(scripts|k8s|configs|docker|systemd)/}{]($REPO/\$1/}g" "$DEST"/*.md
 # 截图：docs/images/ 同步为 guide/images/（文档内相对引用 images/xxx.png 双端可用）
 mkdir -p "$DEST/images"
-cp "$SRC"/images/*.png "$DEST/images/"
-echo "website/docs/guide 已同步 $count 篇文档 + $(ls "$DEST/images" | wc -l | tr -d ' ') 张截图"
+imgcount=0
+for img in "$SRC"/images/*.png; do
+    cp "$img" "$DEST/images/"
+    imgcount=$((imgcount + 1))
+done
+echo "website/docs/guide 已同步 $count 篇文档 + $imgcount 张截图"
