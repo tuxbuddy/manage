@@ -74,14 +74,17 @@
 | `artifact_uploads` | 物料上传会话 |
 | `artifacts` | 物料 CAS |
 
-## 监控与 AI（6）
+## 监控与 AI（3）
 
 | 表 | 说明 |
 | --- | --- |
 | `metric_samples` | 指标样本 |
 | `metrics_description` | 指标元数据 |
 | `metrics_tag_info` | 指标标签 |
-| `ai_attachments` | AI 附件 |
-| `ai_messages` | AI 消息 |
-| `ai_sessions` | AI 会话 |
+
+## 其他
+
+- `ai_attachments`
+- `ai_messages`
+- `ai_sessions`
 

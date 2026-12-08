@@ -53,7 +53,7 @@ helm install manage ./k8s/manage -n manage --create-namespace -f my-values.yaml
 | [docs/deploy-systemd.md](docs/deploy-systemd.md) | systemd 单机部署：源码构建、单元文件、加固 |
 | [docs/agent-install.md](docs/agent-install.md) | 受管节点 Agent 安装（OpenCloudOS/CentOS/Ubuntu/Debian；HTTP 与旧 TCP 两种模式） |
 | [docs/config.md](docs/config.md) | service / frontend / agent 配置参考（YAML 与环境变量） |
-| [docs/migration.md](docs/migration.md) | 从 旧系统 / ocm-agent 存量环境迁移（`cmd/migrate-legacy`） |
+| [docs/migration.md](docs/migration.md) | 从旧系统 / ocm-agent 存量环境迁移（`cmd/migrate-legacy`） |
 | [docs/legacy-compat.md](docs/legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层说明 |
 | [docs/faq.md](docs/faq.md) | 常见问题 |
 
