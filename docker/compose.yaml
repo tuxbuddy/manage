@@ -79,6 +79,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # AI 助手（ai-service，/api/v2/ai）。控制台经 Nginx /ai/ 反代访问；
+  # AUTH_JWT_SECRET 与 manage-service 相同 → 控制台登录 token 直接透传（AUTH_ISSUER 留空不校验签发方）。
+  ai-service:
+    image: ghcr.io/tuxbuddy/ai-service:latest
+    build:
+      context: ../../ai-service
+      dockerfile: Dockerfile
+    environment:
+      SERVER_MODE: release
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?set AUTH_JWT_SECRET in .env}
+      AUTH_ISSUER: ""
+      LLM_BASE_URL: ${AI_LLM_BASE_URL:-}
+      LLM_API_KEY: ${AI_LLM_API_KEY:-}
+      LLM_MODEL: ${AI_LLM_MODEL:-}
+    volumes:
+      - ai-data:/var/lib/ai-service
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18000/api/v2/ai/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
   mysql:
     image: mysql:8.4
     profiles: ["mysql"]
@@ -118,5 +141,6 @@ services:
 
 volumes:
   manage-data:
+  ai-data:
   mysql-data:
   clickhouse-data:

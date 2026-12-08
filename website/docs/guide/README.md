@@ -27,7 +27,7 @@ manage 套件的文档按「入门 → 架构 → 用户指南 → 参考 → FA
 | [实例与资产](../user-guide/instances.md) | 实例列表、详情页、插件、按 IP 查询 |
 | [软件仓库](../user-guide/repositories.md) | 建仓、同步、发布、分发、包管理、GPG |
 | [命令与运维](../user-guide/operations.md) | 命令助手、运维任务、物料、审计 |
-| [监控与 AI](../user-guide/monitoring.md) | 指标采集查询、AI 运维助手 |
+| [监控与 AI 助手](../user-guide/monitoring.md) | 指标采集查询、AI 助手（ai-service） |
 
 ## 参考
 

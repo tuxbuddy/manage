@@ -19,7 +19,7 @@
 | `/manage/repository-ops` | 仓库运维 | 上游、同步、发布、节点、包管理 |
 | `/manage/users` | 用户 | 用户管理、权限覆盖 |
 | `/manage/audit` | 审计 | 控制台写操作审计日志 |
-| `/manage/ai` | AI | 运维 AI 助手（会话、附件、仓库分析） |
+| `/manage/ai` | AI | AI 助手（对接 ai-service：会话记忆、工具调用） |
 
 ## 权限模型
 
