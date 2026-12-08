@@ -1,6 +1,6 @@
-# 从 旧系统 / ocm-agent 迁移
+# 从旧系统（ocm-agent）迁移
 
-`manage-service` 内置迁移工具 `cmd/migrate-legacy`，从**旧 旧系统 控制面数据库**（MySQL）读取存量数据写入新库；旧 SHA-512 密码自动保留并在用户首次登录时升级为 bcrypt。
+`manage-service` 内置迁移工具 `cmd/migrate-legacy`，从**旧系统控制面数据库**（MySQL）读取存量数据写入新库；旧 SHA-512 密码自动保留并在用户首次登录时升级为 bcrypt。
 
 ## 覆盖范围
 

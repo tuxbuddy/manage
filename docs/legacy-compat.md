@@ -36,7 +36,7 @@
 
 ## 4. 与旧系统的差异摘要
 
-| 领域 | 旧 旧系统 | 新 manage 套件 |
+| 领域 | 旧系统 | 新 manage 套件 |
 | --- | --- | --- |
 | 控制面 | 165 个 tRPC 方法 + 18 个 HTTP 端点，多进程（gateway/data-proxy/msg-etl/Kafka） | 单二进制原生 REST `/api/v1`，无 Kafka/Redis 依赖 |
 | 仓库格式 | 仅 RPM | RPM + DEB（含元数据签名、版本 GC、远程发布节点） |

@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | manage-service | tuxbuddy/manage-service | 控制面单二进制。项目/用户/实例/软件仓库/运维任务/指标/审计；内置 RPM/DEB 私有仓库（同步、发布、GPG 签名、版本保留与 GC）；旧 tRPC 与旧 TCP 兼容层内置 |
 | manage-agent | tuxbuddy/manage-agent | 受管节点 Agent，二进制名保留 `ocm-agent`（路径 `/opt/ocm-agent`、单元 `ocm-agent.service` 与旧版一致，便于原地升级）。插件框架 + 指标采集 + 运维任务执行 + 仓库配置下发 |
-| manage-frontend | tuxbuddy/manage-frontend | Vue 3 + TDesign。新控制台在 `/manage/*`；旧 旧系统 页面路由已全部重定向到新控制台 |
+| manage-frontend | tuxbuddy/manage-frontend | Vue 3 + TDesign。新控制台在 `/manage/*`；旧系统 页面路由已全部重定向到新控制台 |
 | repository-node | manage-service 仓库内 `cmd/repository-node` | 远程发布节点工作进程：向服务注册（一次性 enrollment token 换 node-token），轮询认领同步/发布/分发任务并回执；也可 `-listen` 起被动 HTTP 服务模式 |
 
 ## 端口
