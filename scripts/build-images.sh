@@ -57,13 +57,13 @@ build() {
     else
         cmd+=(--load)
     fi
-    docker buildx build "${cmd[@]}" "$@" "$dir"
+    docker "${cmd[@]}" "$@" "$dir"
 }
 
 build manage-service  "$ROOT/../manage-service"  Dockerfile "" \
     --build-arg "VERSION=$(version_of "$ROOT/../manage-service")" \
     --build-arg "COMMIT=$(commit_of "$ROOT/../manage-service")"
-build manage-agent    "$ROOT/../manage-agent"    Dockerfile "" ""
+build manage-agent    "$ROOT/../manage-agent"    Dockerfile ""
 build manage-frontend "$ROOT/../manage-frontend" deploy/Dockerfile "npm ci && npm run build"
 
 echo "完成：$REGISTRY/manage-{service,agent,frontend}:$TAG"

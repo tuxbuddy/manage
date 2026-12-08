@@ -26,6 +26,10 @@ agent:
 
 auth:
   token_ttl_hours: 24
+  # 登录防爆破：窗口内失败达阈值锁定，成功登录清零
+  login_lockout_threshold: 5
+  login_lockout_window_minutes: 10
+  login_lockout_duration_minutes: 15
 
 command:
   default_timeout_sec: 120
@@ -73,3 +77,6 @@ ai:
   model: "gpt-4o-mini"
   system_prompt: "你是 OpenCloudOS 运维助手。回答要简洁、可执行，涉及命令时说明风险。"
   timeout_sec: 120
+  # 按用户限流（保护上游 LLM 预算）；rate_qps <=0 关闭
+  rate_qps: 1
+  rate_burst: 10
