@@ -2,6 +2,8 @@
 
 实例（instance）是受管节点的资产视图：Agent 注册后自动创建/更新，人工导入的资产在 Agent 以相同 MAC 上报时自动收编。
 
+![实例与集群总览](../guide/images/instances.png)
+
 ## 列表与筛选
 
 - `/manage/instances`：按项目、集群、在线状态、系统版本筛选；支持多关键字搜索。
@@ -9,6 +11,8 @@
 - **按 IP 查询**：`/manage/instances/by-ip/:ip`（旧系统 `/ipDetail` 入口已重定向至此）。
 
 ## 详情页
+
+![实例详情](../guide/images/instance-detail.png)
 
 实例详情页 Tab：
 

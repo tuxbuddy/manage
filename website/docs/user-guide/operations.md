@@ -1,5 +1,7 @@
 # 命令与运维
 
+![命令助手与执行历史](../guide/images/commands.png)
+
 ## 命令助手
 
 `commands` 分内置命令（主机信息等，随启动刷新，项目维度为全局）与项目自定义命令；参数用 `{name}` 占位符，下发时单引号转义渲染。
@@ -16,11 +18,15 @@
 2. 任务按目标拆分，Agent 拉取-租约执行，逐目标回报状态（pending/running/success/failed/timeout）；
 3. 支持取消与重试；Agent 离线时任务在上线后继续被拉取。
 
+![运维任务](../guide/images/operations.png)
+
 ## 物料（artifacts）
 
 - 上传走分片协议（断点续传），单包上限 2 GiB；
 - 物料按 sha256 内容寻址存储，可关联 run_artifact 任务分发到主机执行；
 - 上传暂停/恢复在物料页操作。
+
+![运维物料](../guide/images/artifacts.png)
 
 ## 插件
 

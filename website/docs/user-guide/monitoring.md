@@ -1,5 +1,7 @@
 # 监控与 AI
 
+![监控指标曲线](../guide/images/monitoring.png)
+
 ## 监控
 
 - **数据来源**：Agent 从 `/proc` 采集 CPU / 内存 / 磁盘 / 网络并周期上报；插件指标（PluginData）经解码后并入指标体系。
@@ -8,6 +10,8 @@
 - **指标元数据**：中文名/标签可在页面维护（超级管理员可编辑）。
 
 ## AI 运维助手
+
+![AI 智能助手](../guide/images/ai.png)
 
 `/manage/ai` 为 OpenAI 兼容的对话助手：
 

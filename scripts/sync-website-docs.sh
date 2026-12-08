@@ -17,4 +17,7 @@ for f in "$SRC"/*.md; do
 done
 # 仓库文件链接 → GitHub 绝对链接（站点内不存在 ../ 相对路径）
 perl -pi -e "s{\]\(\.\./(scripts|k8s|configs|docker|systemd)/}{]($REPO/\$1/}g" "$DEST"/*.md
-echo "website/docs/guide 已同步 $count 篇文档"
+# 截图：docs/images/ 同步为 guide/images/（文档内相对引用 images/xxx.png 双端可用）
+mkdir -p "$DEST/images"
+cp "$SRC"/images/*.png "$DEST/images/"
+echo "website/docs/guide 已同步 $count 篇文档 + $(ls "$DEST/images" | wc -l | tr -d ' ') 张截图"

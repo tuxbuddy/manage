@@ -2,6 +2,8 @@
 
 控制台随 manage-frontend 一起部署，入口为 `http://<主机>/manage/`（默认重定向 `/manage/projects`）。使用 `admin` 与 `ADMIN_INITIAL_PASSWORD` 首次登录，**登录后立即改密**（右上角 → 改密）。
 
+![控制台总览](../guide/images/dashboard.png)
+
 ## 页面地图
 
 | 路由 | 页面 | 主要用途 |

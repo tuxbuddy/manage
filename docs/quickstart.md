@@ -32,6 +32,8 @@ curl -s http://127.0.0.1:18080/health     # {"code":0,...} 即正常
 
 浏览器打开 `http://<主机>/` → 自动跳转 `/manage/projects`，用 `admin` / `ADMIN_INITIAL_PASSWORD` 登录。**首次登录后立即改密**（右上角 → 改密）。
 
+![控制台登录](./images/login.png)
+
 ## 4-6 分钟：接入一台受管节点
 
 把二进制与安装脚本拷到任一 Linux 主机（OpenCloudOS / CentOS / Ubuntu / Debian 均可）：
@@ -46,6 +48,8 @@ sudo CONTROL_PLANE_URL=http://<控制台主机> \
 
 验证：控制台 项目 → 实例列表 出现该节点且在线（默认离线阈值 180s）。
 
+![实例与集群](./images/instances.png)
+
 ## 7-8 分钟：建项目、确认资产
 
 1. 控制台新建项目（创建者自动为项目 admin）；
@@ -55,6 +59,8 @@ sudo CONTROL_PLANE_URL=http://<控制台主机> \
 ## 9-10 分钟：命令下发闭环
 
 项目内 → 命令助手：内置命令「主机信息」→ 选目标主机 → 执行；执行记录应返回 exit code 0 与输出。至此部署、注册、观测、下发四条链路全部打通。
+
+![命令助手](./images/commands.png)
 
 ## 之后
 
