@@ -51,6 +51,8 @@ plugin_data:
 
 audit:
   read_enabled: false
+  # 审计日志保留天数；0 = 不自动清理
+  retention_days: 180
 
 artifact:
   root: "/data/artifacts"
