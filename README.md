@@ -4,6 +4,28 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 11:36 全量重建部署（四个组件全部跟到上游最新）**：
+> 先把五个仓同步到远端最新（`git fetch` + 快进），再从**已提交的 SHA** 重建全部四个组件镜像，
+> 逐节点离线导入后滚动重启。构建上下文放在 `/tmp` 隔离目录，**不写共享部署仓的产物路径**，
+> 避免与并发会话的构建互相覆盖；manage-service 从 `git worktree` 的 detached HEAD 构建，
+> 完全不碰他人工作区。
+>
+> | 组件 | 提交 | 本轮变化 | 容器内产物 SHA-256（== 本地构建） |
+> | --- | --- | --- | --- |
+> | manage-service | `117d2b5` | 上游新增 3 提交（集群重名 409 / IP 格式校验 / 删节点级联清理） | `/app/server` `06b70e3e2911a895…` |
+> | ai-service | `4ffbe2b` | 领先 17 提交：接入 oagentkit `guardx`/`toolfail`/`textx`、context budget、steer/deadline/drain | `/usr/local/bin/ai-service` `c9d38d7189682d81…` |
+> | manage-frontend | `3ef7a61` | 无新提交，镜像与线上**字节一致**（`index.html` 哈希相同） | `index.html` `057c8cae922d8fb7…` |
+> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/ocm-agent` `e7169d77655e55ae…`（三节点一致） |
+>
+> manage-service 重新注入版本三元组（`Version` / `BuildCommit` / `BuildTime`），
+> `GET :30897/version` 现返回 `{version: 117d2b5, git_commit: 117d2b5acf06…, build_time: 2026-12-09T03:34:07Z}`——
+> 修掉了并发构建带来的 `build_time=unknown` 漂移（`oekit/core/version` 未注入时默认 `dev`/`unknown`）。
+>
+> 回归：t1 62/62、t2 70/70、t3 51/51（183 项全通过）；六 Pod 全 Running、`/ready` 200、
+> 四组件「容器内哈希 == 本地构建哈希」逐一核对通过。
+> 另清理并发会话遗留的 21 个 `k8s-*` 项目（删前已双份备份数据库），
+> 现库内只剩 43 基线：**1 项目 / 3 主机（全在线）/ 1 环境**。
+>
 > **2026-12-09 11:30 深测第 4 轮（用户与权限域 + 资产与清单域）**：
 > 新增 `.deeptest/t4_users_assets.py`（67 项），覆盖此前从未深测的两块：
 > 普通用户越权矩阵（用户/审计/菜单/路径授权/项目成员可见性/主机 CSV 导出），
@@ -70,15 +92,15 @@
 > `patches/` 下的 5 个补丁文件保留作为变更记录，但**已全部进入 origin/main**，
 > 后续不需要再 `git apply`。
 
-**当前状态（2026-12-08，已同步到各仓远端 main 最新提交）**：
+**当前状态（2026-12-09 11:36，已同步到各仓远端 main 最新提交并全量重建部署）**：
 
 | 组件 | 版本 | 镜像 | 形态 |
 | --- | --- | --- | --- |
 | manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
-| manage-service | `117d2b5`（含 Version/BuildCommit 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-service | `117d2b5`（含 Version/BuildCommit/BuildTime 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
 | manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
-| ai-service | `6240140`（空 assistant 历史修复 + 主机/项目查询工具） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
-| manage-agent | `0.1.1`（源码 `ac6390c` + 本地补丁，已推送） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
+| ai-service | `4ffbe2b`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
+| manage-agent | `395931e`（插件 cron 收编 `timex/cron`） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
 
 ## 版本标签 `deploy-2026-12-08`
 
