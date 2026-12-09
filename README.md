@@ -4,6 +4,24 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 23:20 深测（插件快照写回健壮性，9 项）**：新增 `.deeptest/t12_snapshot_robust.py`，
+> 用假 agent 回传「重复名 / 空名 / 超列宽 / 脏字段 / 300 条」快照，验证 `persistPluginSnapshot`。
+> 修复前 4 项失败，修复后 **9/9** 通过，t11 回归仍 44/44。
+>
+> | 问题 | 修复前 | 改动 |
+> | --- | --- | --- |
+> | 快照重复名 | 同名条目全部入库（dup/dup/other → 3 行），前端 row-key 是 `agent_id-name`，重复 key 会让行状态串位 | 同名只保留最后一条（后出现的视为最新状态） |
+> | 空名 / 纯空白名 | 入库后列表出现一行空白，既不能看也不能操作 | 直接丢弃 |
+> | 字段超列宽 | `name` 200>128、`description` 400>255、`version/cron` 200>64、`last_message` 800>512 原样入库；SQLite 不校验，MySQL 会让整条快照事务失败并被静默丢弃（控制台一直显示旧清单） | 按**字符**截断到列宽，pid 负值归零 |
+> | 全非法快照 | 会把清单清空 | 有内容但全部被清洗时保留原清单 |
+>
+> 单测 `internal/app/ops/snapshot_test.go`（`normalizePluginSnapshot` / `truncateRunes`）。
+> 43 实测：回传 dup(v1)/dup(v2)/空名/空白名/200 字名/正常名 → 接口 3 行（dup 折叠为 2.0.0、空名丢弃、长名 128 字），
+> 页面 3 行无空白行、统计 3/1/2/0、控制台无重复 key 警告；测试数据按 id 删净（插件 0 条）。
+>
+> 提交 `d18bb8d`（已 push origin/main）。本轮镜像从 `git archive HEAD` 的干净树构建——工作区里另有并行会话
+> 未提交的 `internal/app/instance/service.go`（`operatorDisplayName` 未定义，导致该包暂时编译不过），与本轮无关。
+
 > **2026-12-09 21:10 深测（插件管理域，44 项）**：新增 `.deeptest/t11_plugins_deep.py`，用假 agent 走
 > 「控制面下发 plugin_action → agent 领取 → 回传快照 → 控制台读回」整链路，并对照 `manage-agent/internal/httpreport/ops_exec.go`
 > 的 agent 契约逐条核对控制面校验。接口 **44/44** 通过。
