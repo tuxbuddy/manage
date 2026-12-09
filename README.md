@@ -4,6 +4,23 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 11:30 深测第 4 轮（用户与权限域 + 资产与清单域）**：
+> 新增 `.deeptest/t4_users_assets.py`（67 项），覆盖此前从未深测的两块：
+> 普通用户越权矩阵（用户/审计/菜单/路径授权/项目成员可见性/主机 CSV 导出），
+> 以及主机资产与清单域（集群 CRUD、主机批量导入导出、inventory/插件/IP 映射/指标）。
+> 实测出 3 个真缺陷，均已修复、部署验证并推送 `manage-service`：
+>
+> | 提交 | 问题 | 改动 | 43 环境实测 |
+> | --- | --- | --- | --- |
+> | `404478e` | 集群重名撞唯一索引 → 500「create cluster failed」 | dao `NameTaken` + 创建/改名预检 → 409 | 重名 409、改名撞名 409、跨项目同名允许 |
+> | `e9961d5` | IP 映射不校验 IP 格式，`999.9.9.9` 直接落库 | 复用 agent 包的 `ValidateIP` → 400 | 非法 IP 400、合法 IP 正常 |
+> | `117d2b5` | 删节点不清理 IP 映射/资产清单；`user_permissions` 存 5 条幽灵授权 | 删节点事务级联清理 + AutoMigrate 幂等清孤儿 | 孤儿 user_permissions 5→0、ip_mappings 1→0 |
+>
+> 回归：t1 62/62、t2 70/70、t3 51/51、t4 67/67；
+> 数据基线未受影响（22 项目 / 22 主机 / 1 用户 / 22 集群，无测试残留）。
+> 本轮只改了 manage-service 镜像（`/app/server` sha256 `fdbd597f2ade86b1…`，
+> 容器内 == 本地），未重建 frontend / ai-service，也未动 manage-agent（避免节点重新注册）。
+
 
 > **2026-12-08 19:54 版本可溯源重建**：线上此前是 `dev` 构建（`version=dev`、无 commit）。
 > 以 `ea069b4`（= origin/main）交叉编译并注入
@@ -58,7 +75,7 @@
 | 组件 | 版本 | 镜像 | 形态 |
 | --- | --- | --- | --- |
 | manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
-| manage-service | `c73b28b`（含 Version/BuildCommit/BuildTime 注入，可溯源） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-service | `117d2b5`（含 Version/BuildCommit 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
 | manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
 | ai-service | `6240140`（空 assistant 历史修复 + 主机/项目查询工具） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
 | manage-agent | `0.1.1`（源码 `ac6390c` + 本地补丁，已推送） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
