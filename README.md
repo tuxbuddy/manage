@@ -4,6 +4,31 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 21:10 深测（插件管理域，44 项）**：新增 `.deeptest/t11_plugins_deep.py`，用假 agent 走
+> 「控制面下发 plugin_action → agent 领取 → 回传快照 → 控制台读回」整链路，并对照 `manage-agent/internal/httpreport/ops_exec.go`
+> 的 agent 契约逐条核对控制面校验。接口 **44/44** 通过。
+>
+> **一、缺陷与修复（3 个接口 + 2 个页面）**
+>
+> | 位置 | 问题 | 改动 |
+> | --- | --- | --- |
+> | `parity/instance.go` | 插件名不校验：`install`/`uninstall` 传 `我的插件`、`../evil`、200 字符都能下发 200，任务到节点才失败 | 按 agent 同一正则 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 前置校验；所有动作限制名称 ≤128（与 `instance_plugins.name` 列宽一致） |
+> | `parity/instance.go` | 插件 YAML 不校验：`a: [1`、YAML 列表都能下发，agent 写 `name/exec_path` 时才失败 | 必须是 mapping、≤64KB，非法直接 400；校验顺序调整为「名称 → config → 物料」，不再被物料 404 掩盖 |
+> | `parity/instance.go` | `filename` 原样进 payload：`../escape.sh` 出现在任务参数里（agent 才做 basename） | 控制面归一为 basename，空/`.`/`..` 回落 `<plugin>.bin` |
+> | `Plugins.vue` | 运行/卸载确认框在下发后不关，`waitForTask` 最长轮询 40s，期间整页被模态挡住 | 下发成功后立即 `dialog.hide()`，轮询在后台继续 |
+> | `Plugins.vue` | 「插件条目」统计用 `rows.length`，其余三卡用筛选结果，筛选后 4 条数据配 1 行表格 | 统一用 `filtered.length`；安装前按后端规则预校验插件名；插件类错误按码表中文化 |
+>
+> 单测 `parity/plugin_action_test.go`（插件名规则、YAML 校验、文件名归一）；`go test ./internal/...` 全绿。
+>
+> **二、43 实测（浏览器 + 假 agent）**：造 4 个插件（running / idle / failed / disabled），统计 4/1/3/1；
+> 状态筛选「失败」→ 表格 1 行且「插件条目」同步为 1；关键字命中与空态文案正常；安装填非法名 → 前端拦截、
+> 无请求；合法名 → 200 +「已下发安装任务 #220」+ 弹窗立即消失；假 agent 回传快照后行状态刷新为「run ok」；
+> 卸载确认 → 409/200 正确、回传后行消失；控制台无报错。测试数据按 id 删净（插件 0 条、t11 agent 0 个）。
+>
+> **三、提交与部署**：`manage-service` 3cc9ab9、`manage-frontend` e3039ec，均已 push 到 origin/main
+> （该提交一度被并行会话的 `reset --hard` 从本地分支抹掉，已从悬空对象恢复并 push 固化）。
+> 镜像按该提交 arm64 重建、导入三节点并 rollout restart；当前线上 Pod 为同源重建。
+
 > **2026-12-09 20:20 修复（组织架构：业务层级 / 部门新增链路，12 项）**：上一轮只修了「部门改名空白」与
 > 「删父留孤儿」，这轮按源码逐条核对 `POST /projects/:id/business-hierarchies` 与 `POST /departments`，
 > 把新增链路上的 6 个接口问题、6 个页面问题一起修掉。验收脚本 `.deeptest/t10_org_fix_verify.py`（22 项）全通过。
