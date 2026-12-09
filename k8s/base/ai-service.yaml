@@ -135,6 +135,11 @@ spec:
               value: http://manage-service.manage.svc.cluster.local:18080
             - name: MANAGER_TOKEN
               value: ""
+            # 确认链路演练开关：=1 时额外注册 confirm_probe（无副作用）工具，
+            # 用于验证「挂起 → 确认卡片 → 批准/拒绝 → 继续执行」；
+            # 43 目前没有需要二次确认的写操作，验证完可置 "0" 或删除本项。
+            - name: AI_CONFIRM_PROBE
+              value: "1"
           ports:
             - name: http
               containerPort: 18000

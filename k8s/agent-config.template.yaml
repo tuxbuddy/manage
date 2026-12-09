@@ -55,16 +55,16 @@ control_plane:
   command_workers: 2
   command_work_dir: ""
   command_max_output_bytes: 262144
-  enable_ops: false
+  enable_ops: true
   ops_poll_interval_sec: 10
   ops_apply_root: "/host"
   allow_upgrade: false
   allow_restart: false
   allow_package_install: false
-  allow_plugin_management: false
+  allow_plugin_management: true
   plugin_socket: "/opt/ocm-agent/var/chan.sock"
   enable_metrics: true
   metrics_interval_sec: 60
-  enable_inventory: false
+  enable_inventory: true
   inventory_interval_sec: 21600
   artifact_dir: ""
