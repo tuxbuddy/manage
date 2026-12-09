@@ -48,8 +48,25 @@
 > `go test ./internal/...` 全绿；前端 operations vitest 80/80、`typecheck:manage` 通过。
 > `/version` → `eee9402`。
 >
-> **三、尚未执行的动作**：43 环境那 50 / 116 条历史残留仍**原样保留**——是否清理由使用方决定，
-> 控制台点一次「清理历史 → 删除」即可，接口层也可 `POST .../cleanup {"dry_run": false}`。
+> **三、已在 43 执行清理（获使用方确认后）**：清理前 `command_actions` 63 条（终态 58）、
+> `ops_tasks` 125 条（终态 120）。执行 `POST .../cleanup {"dry_run": false}` 后
+> 删除 **58 条执行记录 + 120 条运维任务**，剩余 5 + 5 条全是 `pending` 在途记录（按设计保留）。
+> 清理后再次 dry-run 命中 **0 / 0**；业务数据完好：1 项目（43集群）/ 22 主机 / 1 用户 admin /
+> 自定义命令 0 条。
+>
+> **四、清理暴露并修掉的缺陷**：清理后盯着剩下的 5 条在途任务才发现——任务 #131（14:43 创建）
+> 与 #136（14:51 创建）到 15:52 仍是 `pending`，而它们的 target 早就全是 `timeout`。
+> 根因：`ReapLeased`（已下发但超时未回传）只返回影响行数、不返回任务 id，没有任何代码刷新
+> 任务聚合状态；`ReapUnclaimed`（从未领取）此时也找不到 pending target。于是「已下发 →
+> 租约超时」这条路径上的任务永久停在「等待执行」，而清理接口只删终态，这类任务既不动也删不掉。
+>
+> 修复 `fcd13c1`：dao 新增 `ListUnconvergedTasks`（target 已全终态、任务仍 pending/running），
+> reap 抽出 `reapTargets` 把两类收割返回的任务 id 与兜底扫描结果合并去重后统一 `refreshTask`；
+> 新增 `ReapNow` 绕过节流供测试使用。兜底扫描同时能自愈存量脏数据。
+> 实测：新增 2 个集成测试（租约超时后必须收敛为 failed 且写 finished_at；target 已 timeout、
+> 任务仍 pending 的存量形态被纠正），修复前分别报 `task stayed "pending" with all targets terminal`
+> 与 `stuck task was not healed`，修复后通过。
+> 部署后 40 秒内 5 条全部收敛为 failed（含卡了一小时的 #131/#136），随后被清理。
 
 > **2026-12-09 15:00 深测（命令执行域 + 运维任务域）**：新增 `.deeptest/t6_command_ops.py`
 > （**87 项断言**），用一次性注册令牌造两个假 agent（用完即删），把「模板 → 渲染 → 下发 →
