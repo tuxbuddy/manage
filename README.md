@@ -65,9 +65,11 @@
 > | ai-service | `0c7aa5c` | `/usr/local/bin/ai-service` `20aaf82e587a8af5…` | 并发两轮均 200 有正文 |
 > | manage-frontend | `d654b05` | `index.html` `2988569feccd429e…` | 新包 `assets/index-2fff19b3.js`，欢迎区 4 条推荐问题正常渲染 |
 >
-> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t5 phase1 **24/24**、t5 phase2 **39/39**
-> （修复前 phase2 为 38/39，失败项正是「同会话并发两轮均成功」）。
-> manage-frontend 质量门禁：repository vitest 139/139、operations vitest 42/42、
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 phase1 **24/24**、t5 phase2 **39/39**
+> （共 **313 项全通过**；修复前 phase2 为 38/39，失败项正是「同会话并发两轮均成功」）。
+> t4（用户与权限域 + 主机资产与清单域）在本轮修复部署后补跑，67/67 通过，临时用户/临时项目
+> 全部删除、基线未污染（1 项目 / 1 用户 / 0 仓库；22 个 agent 全部在线，三个上线节点为 0.1.2）。
+> manage-frontend 质量门禁：repository vitest 139/139、operations vitest 71/71（含并发会话新增用例）、
 > `typecheck:manage` 通过、`typecheck:repository` 通过、eslint 通过；
 > 注释/行宽/复杂度门禁的违规数回到上游基线（13 项，与 `3ef7a61` 逐项一致，本轮增量为 0）。
 > ai-service 19 个包单测全通过。
