@@ -4,6 +4,41 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 13:05 深测第 6 轮（仓库域 + 并发写缺陷）**：
+>
+> **一、先给上一轮遗留的 9 项失败定性**：在改动前基线 `3ef7a61` 的 worktree 上复跑
+> `vitest.repository.config.mts`，失败集合与 HEAD **完全一致**（3 文件 / 9 项 / 129 通过）
+> → 属**上游既有失败**，与本轮 AI 页改动无交集。顺手把其中 4 个真问题修掉：
+>
+> | 提交 | 问题 | 改动 | 验证 |
+> | --- | --- | --- | --- |
+> | `d654b05` | **测试环境没有可用 localStorage**：Node 22+ 内置 Web Storage 全局在未指定 `--localstorage-file` 时取值为 `undefined`，覆盖了 jsdom 的 `window.localStorage` → repository 域 8 项用例在 `beforeEach` 的 `localStorage.clear()` 就崩（队列用例从未真正执行过） | 新增 `scripts/vitest.setup.storage.ts`：setup 阶段把 jsdom 自己的 Storage 实例挂回全局对象，jsdom 缺失时退化为内存实现 | repository vitest **138 → 139 项全绿**（operations 42/42） |
+> | `d654b05` | **上传队列在浏览器存储不可用时整体崩掉**：`RepositoryUpload.vue` 直接调 `window.localStorage.setItem/getItem` 且无任何保护（禁用 cookie / 无痕窗口 / 沙箱 iframe 抛错时，中断整个上传流程） | 抽出 `readUploadStorage` / `writeUploadStorage`，存储不可用时只放弃本地持久化、不影响上传 | 新增回归用例：存储不可用时上传仍走完。旧代码上如实报 `storage blocked`，修复后通过 |
+> | `d654b05` | **组件文件名大小写与引用不一致，Linux 构建必失败**：磁盘上是 `RepositoryaiAnalysisPanel.vue`，而生产代码 `detail.vue` 按 `RepositoryAIAnalysisPanel.vue` import —— macOS 大小写不敏感所以没暴露，Linux(ext4) 上该路径根本不存在，`npm run build` 必然失败 | 重命名为 `RepositoryAIAnalysisPanel.vue`（与引用方、注释口径基线一致） | 容器内 ext4/overlayfs 实测：改名前大写路径 MISSING、改名后 EXISTS；`typecheck:repository` 由 FAIL 转 **PASS** |
+> | `d654b05` | 契约用例仍断言上游 `863c4fb` 已废弃的文案「由 旧系统 重试」 | 更新为「由服务端重试」（该按钮实际走管控面 API，与用例意图一致） | — |
+>
+> **二、复跑回归时撞出 ai-service 的并发写真实缺陷**（此前一直存在，只是被前面的失败项掩盖）：
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `0c7aa5c` | **同会话并发两轮必有一轮失败**：`persist user message: database is locked (5) (SQLITE_BUSY)`。根因是 WAL 下事务「先 SELECT MAX(seq) 再 INSERT」—— deferred 事务先拿读快照再升级写锁，别处一旦已提交，升级即 `SQLITE_BUSY_SNAPSHOT`，而 **busy_timeout 对该错误无效**（不能靠等待解决），表现为瞬时失败 | sqlite DSN 补 `_txlock=immediate`（写锁在事务开头排队获取）；在途轮注销改为按轮实例比对，同会话并发两轮不再互相摘掉登记（否则 steer/cancel 对在途轮失灵） | 修复前探针稳定复现（40 次并发追加 **7 次**冲突）；修复后线上两轮并发均 200 且都有正文 |
+> | `ea66390` | 同一缺陷类在管控面（manage-service，DAO 里大量「读后写」事务：用户/资产/任务/运维） | 同样补 `_txlock=immediate` | `/version` → `ea66390`，`/ready` 200 |
+>
+> **三、本轮部署（三个组件重建 → 逐节点离线导入 → 滚动重启 → 线上回归）**：
+>
+> | 组件 | 提交 | 容器内产物 SHA-256（== 本地构建） | 其他 |
+> | --- | --- | --- | --- |
+> | manage-service | `ea66390` | `/app/server` `fcb52bdb517aa287…` | `/version` → `ea66390`，build_time `2026-12-09T04:47:50Z` |
+> | ai-service | `0c7aa5c` | `/usr/local/bin/ai-service` `20aaf82e587a8af5…` | 并发两轮均 200 有正文 |
+> | manage-frontend | `d654b05` | `index.html` `2988569feccd429e…` | 新包 `assets/index-2fff19b3.js`，欢迎区 4 条推荐问题正常渲染 |
+>
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t5 phase1 **24/24**、t5 phase2 **39/39**
+> （修复前 phase2 为 38/39，失败项正是「同会话并发两轮均成功」）。
+> manage-frontend 质量门禁：repository vitest 139/139、operations vitest 42/42、
+> `typecheck:manage` 通过、`typecheck:repository` 通过、eslint 通过；
+> 注释/行宽/复杂度门禁的违规数回到上游基线（13 项，与 `3ef7a61` 逐项一致，本轮增量为 0）。
+> ai-service 19 个包单测全通过。
+>
 > **2026-12-09 12:05 深测第 5 轮（ai-service v2 域）**：新增 `.deeptest/t5_ai_v2_phase1.py` + `t5_ai_v2_phase2.py`（共 **63 项断言**，
 > 覆盖能力/健康域、会话域、对话域（流式 + 非流式）、多轮连续性、工具域与工具失败分类、
 > 鉴权、边界输入（超长 / emoji / 非法模型）、并发与分页），并实测 `diaglite` / `diagagent`
@@ -121,14 +156,14 @@
 > `patches/` 下的 5 个补丁文件保留作为变更记录，但**已全部进入 origin/main**，
 > 后续不需要再 `git apply`。
 
-**当前状态（2026-12-09 11:36，已同步到各仓远端 main 最新提交并全量重建部署）**：
+**当前状态（2026-12-09 13:05，仓库域 + 并发写缺陷修复后重建部署）**：
 
 | 组件 | 版本 | 镜像 | 形态 |
 | --- | --- | --- | --- |
 | manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
-| manage-service | `117d2b5`（含 Version/BuildCommit/BuildTime 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
-| manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
-| ai-service | `ca93b94`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain；+ 43 三缺陷修复：集群内出站放行 / 取消不毒化会话 / summary 缺参 400） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
+| manage-service | `ea66390`（含 Version/BuildCommit/BuildTime 注入；集群重名 409 / IP 映射校验 / 删节点级联清理；+ sqlite `_txlock=immediate` 修并发写 SQLITE_BUSY） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-frontend | `d654b05`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s；+ 欢迎区推荐问题修复 / 测试环境 localStorage 修复 / 上传队列存储加固 / 面板文件名大小写修正） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
+| ai-service | `0c7aa5c`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain；+ 43 三缺陷修复：集群内出站放行 / 取消不毒化会话 / summary 缺参 400；+ 并发写 SQLITE_BUSY 与并发轮注销修复） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
 | manage-agent | `395931e`（插件 cron 收编 `timex/cron`；版本串 `0.1.2`，cgo 静态构建） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
 
 ## 版本标签 `deploy-2026-12-08`
