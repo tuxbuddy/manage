@@ -14,7 +14,7 @@
 > | --- | --- | --- | --- |
 > | `d654b05` | **测试环境没有可用 localStorage**：Node 22+ 内置 Web Storage 全局在未指定 `--localstorage-file` 时取值为 `undefined`，覆盖了 jsdom 的 `window.localStorage` → repository 域 8 项用例在 `beforeEach` 的 `localStorage.clear()` 就崩（队列用例从未真正执行过） | 新增 `scripts/vitest.setup.storage.ts`：setup 阶段把 jsdom 自己的 Storage 实例挂回全局对象，jsdom 缺失时退化为内存实现 | repository vitest **138 → 139 项全绿**（operations 42/42） |
 > | `d654b05` | **上传队列在浏览器存储不可用时整体崩掉**：`RepositoryUpload.vue` 直接调 `window.localStorage.setItem/getItem` 且无任何保护（禁用 cookie / 无痕窗口 / 沙箱 iframe 抛错时，中断整个上传流程） | 抽出 `readUploadStorage` / `writeUploadStorage`，存储不可用时只放弃本地持久化、不影响上传 | 新增回归用例：存储不可用时上传仍走完。旧代码上如实报 `storage blocked`，修复后通过 |
-> | `d654b05` | **组件文件名大小写与引用不一致，Linux 构建必失败**：磁盘上是 `RepositoryaiAnalysisPanel.vue`，而生产代码 `detail.vue` 按 `RepositoryAIAnalysisPanel.vue` import —— macOS 大小写不敏感所以没暴露，Linux(ext4) 上该路径根本不存在，`npm run build` 必然失败 | 重命名为 `RepositoryAIAnalysisPanel.vue`（与引用方、注释口径基线一致） | 容器内 ext4/overlayfs 实测：改名前大写路径 MISSING、改名后 EXISTS；`typecheck:repository` 由 FAIL 转 **PASS** |
+> | `d654b05` | **组件文件名大小写与引用不一致**：磁盘上是 `RepositoryaiAnalysisPanel.vue`，而 `detail.vue` 按 `RepositoryAIAnalysisPanel.vue` import —— macOS 大小写不敏感所以没暴露。真实影响是 **`typecheck:repository` 失败**（TS1261「文件名仅大小写不同」把同一文件当成两个），构成 Linux 上的潜伏路径风险 | 重命名为 `RepositoryAIAnalysisPanel.vue`（与引用方口径一致） | 容器内 ext4 实测：旧名时大写路径 MISSING、新名 EXISTS；`typecheck:repository` 由 FAIL 转 **PASS**。**注意**：对照实验证明旧名在 Linux 上 `npm run build` 仍成功、产物字节相同（该组件只被 `typeof` 类型引用，运行时被 tree-shake），故未造成构建失败，仅消除类型检查失败与路径隐患 |
 > | `d654b05` | 契约用例仍断言上游 `863c4fb` 已废弃的文案「由 旧系统 重试」 | 更新为「由服务端重试」（该按钮实际走管控面 API，与用例意图一致） | — |
 >
 > **二、复跑回归时撞出 ai-service 的并发写真实缺陷**（此前一直存在，只是被前面的失败项掩盖）：
