@@ -4,6 +4,34 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 17:30 深测（插件管理域 + 组织架构域 + 审计日志域）**：新增
+> `.deeptest/t8_plugins_org_audit.py`（**45 项**）。插件走「控制面下发 plugin_action →
+> 假 agent 领取 → 回传插件快照 → 控制台读回」完整链路（假 agent 只做 HTTP 协议层交互，用完即删）；
+> 组织覆盖部门树、业务层级、项目档案；审计覆盖权限、分页归一、过滤与浏览事件落库。
+>
+> **一、缺陷与修复（2 个，同一提交 `67a382e`）**
+>
+> | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- |
+> | **部门改名可以改成空白**：`PATCH /departments/:id` 把请求里的 name 直接写库，传 `"  "` 返回 200，部门名变成空白，组织树里出现看不见名字的节点；首尾空白也不裁 | name 先 `TrimSpace`，为空返回 400 `name is required` | 修复前 t8 B5/B6 失败（`name: "  "` 被接受、改名后仍带首尾空白），修复后通过 |
+> | **删父部门留下孤儿**：`DELETE /departments/:id` 对「有子部门的父节点」直接成功，子部门留在库里、`parent_id` 指向已删除的父节点——既不在根下也挂不到父节点 | 先 `CountChildDepartments`，有子部门返回 409 `department still has child departments; delete them first`（控制台已有错误提示位，会以 toast 展示）；dao 新增该方法 | 修复前 t8 B7/B8 失败（删父 200、实测出现 `orphans=[(38, 't8子-…', 37)]`），修复后 409 且部门树无孤儿 |
+>
+> 两个修复都补了集成测试（`TestUpdateDepartmentRejectsBlankName` /
+> `TestDeleteDepartmentRejectsParentWithChildren`），修复前分别报
+> `blank name was accepted` / `deleted a department that still has children`。
+>
+> **二、本轮覆盖到、未发现缺陷的部分**：节点插件列表与项目插件聚合；插件动作白名单
+> （非法动作 400、`list` 可不带 plugin、其余动作缺 plugin 400、`install` 缺 artifact_id 400）；
+> **插件快照回写链路**——回传 `{"plugins":[…]}` 后 `GET /agents/:id/plugins` 能读到 2 个插件，
+> 含被禁用（`enabled=false`）的那个，任务聚合成 success；未归入项目的节点不能下发（400）。
+> 部门/业务层级 CRUD 与空名校验、项目档案读写、非超管建部门 403；审计分页归一
+> （`page_size=500` 回显 200）、非法分页回落 1/20、非法 user_id 400、浏览事件落库并可被
+> 关键字命中（口径为 用户/路径/详情，与控制台提示一致）、普通用户读审计 403。
+>
+> **三、部署与回归**：manage-service 以 `67a382e` 交叉编译，`/version` → `67a382e`，
+> 6 个 Pod 全 Running、0 重启。回归 t1–t8 见下方合计；假 agent、测试部门、测试用户均已按 id 删除，
+> 本轮运维任务已清理。
+
 > **2026-12-09 15:50 新增能力（历史归档清理）**：命令执行记录与运维任务此前没有任何删除入口，
 > 深测与日常使用产生的记录只能无限累积（43 环境实测已积到 **55 条 command_actions /
 > 118 条 ops_tasks**，运维任务还连带 `ops_task_targets`）。本轮补上归档清理能力，
