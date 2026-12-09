@@ -4,6 +4,53 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 15:50 新增能力（历史归档清理）**：命令执行记录与运维任务此前没有任何删除入口，
+> 深测与日常使用产生的记录只能无限累积（43 环境实测已积到 **55 条 command_actions /
+> 118 条 ops_tasks**，运维任务还连带 `ops_task_targets`）。本轮补上归档清理能力，
+> 并把「在途记录不可删」作为硬约束。
+>
+> **一、接口（均需项目管理员或超级管理员）**
+>
+> ```
+> POST /api/v1/projects/:project_id/command-actions/cleanup
+> POST /api/v1/projects/:project_id/ops-tasks/cleanup
+> body: { "before"?: <unix 秒>, "statuses"?: ["success", ...], "dry_run"?: bool }
+> resp: { "matched": n, "deleted": n, "dry_run": bool, "statuses": [...] }
+> ```
+>
+> | 约束 | 说明 |
+> | --- | --- |
+> | 只删终态 | 命令：`success/failed/timeout`；运维：`success/partial_success/failed/canceled`。`pending/running` 一律保留——那是在途状态，删掉会让 agent 的回传落空 |
+> | 非终态直接拒 | `statuses` 里传 `pending`/`running` 返回 400，而不是静默忽略 |
+> | dry_run 默认 true | 破坏性操作默认只统计：先看 `matched`，显式传 `dry_run: false` 才真删 |
+> | before 可选 | 只清理该时间之前的记录，便于做「保留最近 N 天」的归档策略 |
+> | 级联 | 运维任务在事务内先删 target 再删 task，按 500 条分批取 id，不留孤儿、不撑爆 IN |
+> | 幂等 | 空命中返回 0，重复调用不报错 |
+>
+> 提交：`eee9402`（manage-service，含 3 个集成测试）、`5a52c18`（manage-frontend，
+> 「命令助手 → 执行记录」与「运维任务」工具条各加「清理历史」，先 dry-run 出数再弹确认框）。
+>
+> **二、实测**
+>
+> 新增 `.deeptest/t7_cleanup.py`（**26 项**）——全部在**临时项目**里做，不触碰 43 既有历史：
+> 建临时项目 → 造 3 条终态 + 1 条在途执行记录、1 条终态 + 1 条在途运维任务 →
+> dry-run 只统计不删除（`matched=3 deleted=0`）→ `statuses:["pending"]` 400 →
+> `before` 过滤命中 0 → 真删只删终态（`deleted=3`）→ 在途记录仍可查 →
+> 二次清理命中 0 → 列表只剩在途 → 运维侧同套断言（含已删任务 404、在途任务 target 保留）→
+> 非成员与普通成员清理均 403 → 清理完删自建命令再删临时项目（项目删除对自定义命令有 409 保护）。
+> **26/26 通过**。
+>
+> 控制台实测（未点确认，只看 dry-run 计数）：执行记录「将永久删除 **50** 条终态记录」
+> （总 55 条，5 条在途被排除），运维任务「将永久删除 **116** 条终态任务」（总 118 条，2 条在途）。
+> 口径正确。
+>
+> 回归：t1 62 + t2 70 + t3 51 + t4 67 + t5 78 + t6 87 + t7 26 = **441 项全通过**；
+> `go test ./internal/...` 全绿；前端 operations vitest 80/80、`typecheck:manage` 通过。
+> `/version` → `eee9402`。
+>
+> **三、尚未执行的动作**：43 环境那 50 / 116 条历史残留仍**原样保留**——是否清理由使用方决定，
+> 控制台点一次「清理历史 → 删除」即可，接口层也可 `POST .../cleanup {"dry_run": false}`。
+
 > **2026-12-09 15:00 深测（命令执行域 + 运维任务域）**：新增 `.deeptest/t6_command_ops.py`
 > （**87 项断言**），用一次性注册令牌造两个假 agent（用完即删），把「模板 → 渲染 → 下发 →
 > agent 租约 → 回传 → 记录查询」与「运维任务扇出 → 领取 → 回传 → 状态收敛 → 取消 / 重试」
