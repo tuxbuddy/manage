@@ -44,6 +44,37 @@
 > 镜像按本轮源码 arm64 重建并 `import-images.sh` 导入三节点，`rollout restart` 后 Pod 全 Running；
 > 当前线上 Pod 是同一批源码之后的重建镜像，t10 在该镜像上复跑仍 22/22。
 
+> **2026-12-09 21:00 修复「失败看不出原因」**：控制台反馈「很多报错、各种失败、详情不详细」。
+> 排查结论是**功能没坏、展示没解释**：运维任务列表 13 条里 10 条红着「失败」，只有「失败」
+> 二字；详情里 target 状态还是英文 `failed`、消息被截断成 `restart is disabled by …`；
+> 命令执行记录的收割文案是英文。更麻烦的是「节点没开开关、任务根本没被领取」与「真执行失败」
+> 在列表里长得完全一样。
+>
+> **一、改动**
+>
+> | 层 | 改动 |
+> | --- | --- |
+> | 后端 `b381e1c` | ops View 增加 `reason`（任务级失败原因）：列表按页一次 IN 查询取每个任务第一个非成功 target（新增 `dao.FailureTargets`，避免 N+1），详情从 targets 推导；节点没给消息时按状态兜底一句 |
+> | 后端 `9205718` | 兜底要用到 target 的 status：`FailureMessages` → `FailureTargets` 返回整行，修掉「节点回空消息时原因列空白」 |
+> | 后端 `b381e1c` | 命令执行记录两条收割文案中文化：等待超时 / 执行超时 |
+> | 前端 `bda03b9` | `utils/ops-labels.ts` 新增 `statusLabel`（含 sent/timeout/canceled）与 `failureReason`：把 `X is disabled by control_plane.Y` 翻成「X 被节点开关禁用（control_plane.Y=false）」，缺参数类原因给出可操作提示，未知原因原样保留；运维列表加「原因」列、详情原因置顶为 alert、target 状态与消息中文化；执行记录加「原因」列；`command-action.ts` 的「没人领取」判定同时认中英文文案（否则改中文会让新记录退化成「执行超时」） |
+>
+> **二、43 环境实测**
+>
+> - 列表：`#218` 显示「重启被节点开关禁用（control_plane.allow_restart=false）」；
+>   `#208/#207` 显示「agent 未在超时内领取任务（可能离线，或未开启 control_plane.enable_ops）」；
+>   `#202/#203`（节点回空消息）由「失败但原因空白」变为「节点未在超时内领取任务（可能离线或未开启相关开关）」
+> - 详情：原因以红色 alert 置顶，target 状态显示中文「失败」，消息列也是中文（悬停看全文）
+> - 执行记录：新增「原因」列，成功记录显示 `-`；未执行/超时记录显示「节点未领取（未开启 execute_commands 或节点离线）」
+> - 列宽：原因列不设固定宽度吃掉剩余空间，修掉「摘要被压成插件操…、操作列被顶出屏幕」
+>
+> **三、验证**：`go test ./internal/...` 全绿（新增 `TestOpsTaskListExposesFailureReason`：
+> 有消息用消息、空消息用兜底）；前端 operations vitest **98/98**；
+> `/version` → `9205718`，6 个 Pod 全 Running。
+>
+> **四、注意**：本轮改中文的是「未来新写入」的收割文案，历史记录仍是英文原文，
+> 由前端 `failureReason` 映射成中文展示，两种口径都能读。
+
 > **2026-12-09 17:30 深测（插件管理域 + 组织架构域 + 审计日志域）**：新增
 > `.deeptest/t8_plugins_org_audit.py`（**45 项**）。插件走「控制面下发 plugin_action →
 > 假 agent 领取 → 回传插件快照 → 控制台读回」完整链路（假 agent 只做 HTTP 协议层交互，用完即删）；
