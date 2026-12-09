@@ -790,3 +790,31 @@ manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个
 - 节点重启或 k3s 重装后需重跑 `import-images.sh`（镜像只存在于 containerd 的本地 content store）。
 - 容器时区：**前端**为 Asia/Shanghai（与上游一致）；**服务端**为 UTC（上游 Dockerfile 同样未设 TZ）。
   接口返回的时间戳是 Unix 秒（如 `created_at: 1796650736`），控制台按浏览器本地时区渲染，不受影响。
+
+## 审计（auditd）链路
+
+命令助手的「查看审计事件 / 监控文件修改 / 监控系统时间修改」需要宿主机 auditd。43 上的落地方式：
+
+- **宿主机装包**：`apt-get install -y --no-install-recommends auditd`（Ubuntu 24.04 arm64，ports.ubuntu.com 可达）。
+  ⚠ **装包时必须带 `NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l`**：Ubuntu 的 needrestart 默认会
+  `systemctl restart k3s.service ...`，实测会让 **API Server 掉 ~50 秒**（三台都是 control-plane）。
+  节点解析不到外网域名时，可从已装好的节点取 `libaudit-common/libaudit1/libauparse0t64/auditd` 的 deb
+  用 `dpkg -i` 离线装（版本要对齐，否则 `depends on libaudit1 (= x)` 报错）。
+- **规则**：`/etc/audit/rules.d/ocm.rules`
+
+  ```
+  -w /etc/localtime -p wa -k ocm_time_change
+  -w /etc/os-release -p wa -k ocm_file_change
+  ```
+
+  然后 `augenrules --load`。命令助手运行时用 `auditctl -w ... -k ...` 加的规则只在内核里，重启即失效。
+- **容器里怎么拿到工具**：agent 镜像是 alpine，没有 `ausearch/aureport/auditctl`。DaemonSet 的
+  `prepare` initContainer 会在宿主 `/opt/ocm-agent/bin` 下生成 `chroot /host /usr/sbin/<tool>` 包装
+  脚本，容器 PATH 首位加上该目录；`/var/log/audit` 以只读方式挂进容器，供直接 `grep` 日志。
+  这样不用为几个命令重打 agent 镜像。
+- **执行开关**：`control_plane.execute_commands: true`（agent 不开启时命令只会停在「等待执行」，
+  60 分钟后被控制面收割成「未执行」）。
+- **内置命令**：「查看审计事件」= `ausearch -k {key} -ts recent -i`，无事件时退回
+  `aureport -k --start recent` 的 key 汇总。不要再写成 `aureport --summary -k`（会报
+  `Unimplemented option`），也不要写成 `ausearch | tail || aureport`（管道退出码取自 tail，
+  回退分支永远进不去）。

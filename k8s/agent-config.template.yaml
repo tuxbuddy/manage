@@ -5,7 +5,7 @@
 #   gateway_addrs 为空 → 走 HTTP 控制面模式（manage-service 直连），不建立 TCP 帧连接
 #   base_url 指向集群内 Service DNS（Pod 内 DNS 可用；节点无出网 DNS 也不影响）
 #   repo_apply_root / ops_apply_root 指向 /host（容器内挂载的宿主机根目录）
-#   execute_commands / enable_ops / allow_* / enable_inventory 全关
+#   execute_commands 开启（命令助手依赖节点主动拉取；关闭时命令只会停在「等待执行」）
 #   enable_metrics 开启：内置采集器读 /proc/stat、/proc/meminfo、/proc/net/dev，
 #     DaemonSet 是 hostPID + hostNetwork + privileged，拿到的是宿主机真实指标
 #     （整机监控页因此才有数据；关闭时该页恒为空并提示「节点需开启 enable_metrics」）
@@ -50,7 +50,7 @@ control_plane:
   apply_repositories: true
   repo_apply_root: "/host"
   state_file: "/opt/ocm-agent/data/http-agent-state.json"
-  execute_commands: false
+  execute_commands: true
   command_poll_interval_sec: 5
   command_workers: 2
   command_work_dir: ""

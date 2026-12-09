@@ -7,8 +7,10 @@
 #   挂载宿主 /etc/os-release、/etc/machine-id → 上报真实 OS（Ubuntu）与稳定 uuid
 #   挂载宿主 /opt/ocm-agent 与 / → 仓库配置/运维落盘对应上游的宿主机路径
 #
-# 高危开关一律保持关闭：execute_commands / enable_ops / allow_upgrade / allow_restart /
-# allow_package_install / allow_plugin_management / enable_inventory。
+# 高危开关：enable_ops / allow_plugin_management / enable_inventory 开启（运维任务、插件管理、清单）；
+# allow_upgrade / allow_restart / allow_package_install 保持关闭。
+# execute_commands 开启：命令助手需要节点主动拉取命令（未开启时记录只会停在「等待执行」）。
+# 审计类命令依赖宿主机 auditd，容器内补了 alpine 的 audit 工具并只读挂载 /var/log/audit。
 # enable_metrics 保持开启（只读采集，hostPID/hostNetwork 下拿的是宿主机真实指标）。
 # 仓库下发（apply_repositories）保留上游默认开启，落到 /host 前缀下的宿主机路径。
 apiVersion: apps/v1
@@ -48,10 +50,18 @@ spec:
         - name: prepare
           image: tuxbuddy/manage-agent:k3s43
           imagePullPolicy: Never
+          # 命令助手要用的审计工具装在宿主机（auditd 包），容器是 alpine 没有。
+          # 这里生成 chroot /host 的包装脚本，配合下面 PATH 让命令模板按原样可用，
+          # 同时避免为几个命令重新打 agent 镜像。
           command:
             - sh
             - -c
-            - mkdir -p /opt/ocm-agent/data /opt/ocm-agent/var /opt/ocm-agent/plugin-conf
+            - |
+              mkdir -p /opt/ocm-agent/data /opt/ocm-agent/var /opt/ocm-agent/plugin-conf /opt/ocm-agent/bin
+              for t in ausearch aureport auditctl augenrules; do
+                printf '#!/bin/sh\nexec chroot /host /usr/sbin/%s "$@"\n' "$t" > /opt/ocm-agent/bin/$t
+                chmod +x /opt/ocm-agent/bin/$t
+              done
           securityContext:
             privileged: true
           volumeMounts:
@@ -71,6 +81,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # /opt/ocm-agent/bin 是 initContainer 生成的宿主机工具包装脚本
+            - name: PATH
+              value: "/opt/ocm-agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
           securityContext:
             privileged: true
           volumeMounts:
@@ -87,6 +100,9 @@ spec:
               readOnly: true
             - name: host-root
               mountPath: /host
+            - name: audit-log
+              mountPath: /var/log/audit
+              readOnly: true
           resources:
             requests:
               cpu: 100m
@@ -117,3 +133,8 @@ spec:
           hostPath:
             path: /
             type: Directory
+        # 宿主机 auditd 的日志；镜像内已装 ausearch/aureport/auditctl，命令助手直接查这份日志
+        - name: audit-log
+          hostPath:
+            path: /var/log/audit
+            type: DirectoryOrCreate
