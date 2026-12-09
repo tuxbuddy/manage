@@ -5,7 +5,10 @@
 #   gateway_addrs 为空 → 走 HTTP 控制面模式（manage-service 直连），不建立 TCP 帧连接
 #   base_url 指向集群内 Service DNS（Pod 内 DNS 可用；节点无出网 DNS 也不影响）
 #   repo_apply_root / ops_apply_root 指向 /host（容器内挂载的宿主机根目录）
-#   execute_commands / enable_ops / allow_* / enable_metrics / enable_inventory 全关
+#   execute_commands / enable_ops / allow_* / enable_inventory 全关
+#   enable_metrics 开启：内置采集器读 /proc/stat、/proc/meminfo、/proc/net/dev，
+#     DaemonSet 是 hostPID + hostNetwork + privileged，拿到的是宿主机真实指标
+#     （整机监控页因此才有数据；关闭时该页恒为空并提示「节点需开启 enable_metrics」）
 gateway_addrs: []
 heartbeat_interval_sec: 60
 
@@ -60,7 +63,7 @@ control_plane:
   allow_package_install: false
   allow_plugin_management: false
   plugin_socket: "/opt/ocm-agent/var/chan.sock"
-  enable_metrics: false
+  enable_metrics: true
   metrics_interval_sec: 60
   enable_inventory: false
   inventory_interval_sec: 21600

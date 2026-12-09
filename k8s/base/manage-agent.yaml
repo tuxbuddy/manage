@@ -8,7 +8,8 @@
 #   挂载宿主 /opt/ocm-agent 与 / → 仓库配置/运维落盘对应上游的宿主机路径
 #
 # 高危开关一律保持关闭：execute_commands / enable_ops / allow_upgrade / allow_restart /
-# allow_package_install / allow_plugin_management / enable_metrics / enable_inventory。
+# allow_package_install / allow_plugin_management / enable_inventory。
+# enable_metrics 保持开启（只读采集，hostPID/hostNetwork 下拿的是宿主机真实指标）。
 # 仓库下发（apply_repositories）保留上游默认开启，落到 /host 前缀下的宿主机路径。
 apiVersion: apps/v1
 kind: DaemonSet

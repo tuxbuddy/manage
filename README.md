@@ -4,6 +4,38 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 13:40 深测（AI 助手域 + 监控指标域）**：新增 `.deeptest/t5_ai_metrics.py`
+> （**78 项断言**），覆盖 agent 接入链路（一次性注册令牌 → 注册 → 心跳 → 指标/插件数据上报 →
+> 鉴权边界）、监控指标查询域（原始样本 / 聚合 / 标签 / 元数据 / 越权 / 参数边界）、
+> `/api/v1/ai/*` 与 `/api/v2/ai/*` 契约层。本轮实测出 3 个真缺陷（1 后端 + 2 前端展示层）
+> 与 1 个测试自身构建缺陷，均已修复、部署验证并推送。
+>
+> **一、缺陷与修复**
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `115a6f1`（manage-service） | **宽时间窗口指标查询丢最新数据**：采样点查询用 `ORDER BY ts ASC LIMIT` 截断，3d/7d 窗口内采样点数量超过 10000 条上限时只取到最旧的一段，图表右侧（最近时段）整段缺失 | DAO 改为 `ts DESC` 取 limit 条后反转回时间升序（对外时间序契约不变），ClickHouse 路径同步 | 新增集成测试造 12000 个采样点：修复前 `last bucket = 1796790120, want >= 1796791861` **失败**，修复后通过；`go test ./internal/...` 全绿 |
+> | `cfdea9a`（manage-service） | `internal/app/instance/cluster_test.go` 残留未使用导入，该包 `go test` **构建失败**（上一轮 `404478e` 遗留） | 删除未使用的 `agentsvc` 导入 | 该包测试恢复通过 |
+> | `bc0d8c2`（manage-frontend） | **聚合模式「最新值」表格恒为空**：仅选中具体节点时才调 `/agents/:id/metrics/latest`，默认「全部节点（项目聚合）」时直接把数据源置空 → 表格显示「暂无数据」，而上方的同名指标图表有数据 | 新增 `refreshLatest()`：聚合模式用各指标序列末点回填；抽出 `latestRowsFromSeries()` 并补单测；表格标题标注数据来源 | 聚合模式表格由空变 **8 行**，时间戳与「最近刷新」一致；切节点后仍显示该节点 13 项快照 |
+> | `33e803c`（manage-frontend） | **累计计数器被当瞬时值**：`net_rx_bytes`/`net_tx_bytes`（及插件的 `rx_bytes`/`tx_bytes`）是自开机累计计数，页面按 `_bytes` 做 GB 换算后显示「当前 16214.28 GB」，还参与最大/最小/平均与 KPI 卡 | 新增 `metric-format` 计数器工具：速率 = 相邻采样差分 / 真实时间间隔（空桶按实际间隔）、回绕按 0；**关键口径：先按节点差分成速率再跨节点平均**——三节点累计基线实测 17.4TB / 2.15TB / 24.1TB 相差十倍，若先跨节点平均累计值再差分，「每桶参与聚合的节点集合变化」会被放大成假尖峰 | 聚合模式 `net_rx_bytes` 由「16214.28 GB」变为「当前 11.41 MB/s 最大 27.32 MB/s 最小 354.13 KB/s 平均 10.78 MB/s」，单位 `B/s`，曲线与 KPI 卡同步；单节点模式为「当前 27.03 MB/s」。**反例留档**：第一版先平均后差分，实测出现 `446.36 GB/s` 假尖峰，据此改为按节点差分。新增 22 项前端单测（跨节点量级差异、回绕、缺桶、乱序、字符串时间戳等） |
+> | `718ec76`（manage-frontend） | 查询范围只按所选区间展示，服务端受采样点上限约束时实际覆盖明显更短，用户无从得知 | 筛选条新增「实际覆盖 起 ~ 止」（序列首末点，末桶追加一个桶宽） | 1h 显示「12:43 ~ 13:40」、6h 显示「12:42 ~ 13:40」；选 3d 时如实显示「12:30 ~ 13:42」——指标刚开启时不再掩盖数据缺口 |
+>
+> **二、agent 指标采集开启（部署配置变更）**：`k8s/agent-config.template.yaml` 的
+> `control_plane.enable_metrics` 由 `false` 改为 `true`（`metrics_interval_sec: 60`）。
+> DaemonSet 是 `hostPID + hostNetwork + privileged`，内置采集器读 `/proc/stat`、`/proc/meminfo`、
+> `/proc/net/dev`，拿到的是**宿主机真实指标**；关闭时整机监控页恒为空（页面会提示
+> 「节点需开启 control_plane.enable_metrics」），该域无法深测。`enable_inventory` 等其余开关保持关闭。
+>
+> **三、部署与回归**：manage-service 以 `cfdea9a` 交叉编译（`-X ...version.Version=cfdea9a`），
+> 与前端镜像一并逐节点离线导入后滚动重启；`/version` → `cfdea9a`，6 个 Pod 全 Running、0 重启。
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 **78/78**（共 328 项）。
+> 前端 operations vitest **71/71**、`typecheck:manage` 通过；manage-service `go test ./internal/...` 全绿。
+> 业务基线经 API 核对完好：1 项目（43集群）/ 22 主机 / 1 用户 / 13 类指标持续上报；
+> 每轮临时节点与用户已按 id 删除（`GET /agents/73`、`/users/81` 均 404）。
+>
+> **注**：`/api/v1/metrics` 只保留窗口内最新 limit 条（上限 10000），因此 3d/7d 的实际覆盖
+> 取决于采样密度——单节点 60s 间隔时约 7 天，项目聚合 3 节点时约 2.3 天。页面已用「实际覆盖」明示。
+
 > **2026-12-09 13:05 深测第 6 轮（仓库域 + 并发写缺陷）**：
 >
 > **一、先给上一轮遗留的 9 项失败定性**：在改动前基线 `3ef7a61` 的 worktree 上复跑
