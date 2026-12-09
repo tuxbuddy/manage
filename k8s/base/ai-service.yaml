@@ -79,6 +79,10 @@ spec:
           image: tuxbuddy/ai-service:k3s43
           imagePullPolicy: Never
           env:
+            # 欢迎页推荐问题（后端 AGENT_SUGGESTED_QUESTIONS，CSV）。
+            # 不配时接口返回 questions: null，控制台首屏无推荐问题。
+            - name: AGENT_SUGGESTED_QUESTIONS
+              value: "43集群里登记了哪些主机？,当前部门的主机在线情况如何？,软件仓库该怎么配置？,整机监控能看哪些指标？"
             - name: SERVER_HOST
               value: 0.0.0.0
             - name: SERVER_PORT

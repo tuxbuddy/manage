@@ -4,6 +4,27 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 12:05 深测第 5 轮（ai-service v2 域）**：新增 `.deeptest/t5_ai_v2_phase1.py` + `t5_ai_v2_phase2.py`（共 **63 项断言**，
+> 覆盖能力/健康域、会话域、对话域（流式 + 非流式）、多轮连续性、工具域与工具失败分类、
+> 鉴权、边界输入（超长 / emoji / 非法模型）、并发与分页），并实测 `diaglite` / `diagagent`
+> 两个二进制的可运行性（此前从未被运行过）。实测出 3 个真缺陷，均已修复、部署验证并推送
+> `ai-service`（`ca93b94`）：
+>
+> | 提交 | 问题 | 改动 | 43 环境实测 |
+> | --- | --- | --- | --- |
+> | `ca93b94` | **集群内出站被 netguard 拦掉**：guardx 默认拦截后缀含 `.local`，而 K8s 服务名恒为 `*.svc.cluster.local` → 拨号层名字层直接拒，**ocm_* 管理面工具在 43 上全部不可用** | 放行名单改为主机名匹配并**在拨号层生效**；bootstrap 把配置里的集成端点（管控面/诊断端点/消息旁路/LLM 网关）登记进名单 | 修复前 `tool_result` 报「出站主机名 manage-service.manage.svc.cluster.local 命中拦截名单（后缀 .local）」；修复后工具返回真实部门/主机数据，AI 回答含 10.60.226.43/44/45 |
+> | `ca93b94` | **空闲取消一次即把会话永久毒化**：取消标记是会话行上的持久字段，只有在途轮会消费并清除它；空闲期取消后标记残留 → 之后每轮开头即判为已取消（无任何回复） | `Cancel` 先查活跃轮：无在途轮时清掉残留标记并返回 `cancel_requested=false`；轮次开始前再清一次（双保险） | 修复前第 2/3/4 轮全部 `finish_reason=cancel`；修复后同会话下一轮正常作答 |
+> | `ca93b94` | `GET /sessions/summary` 缺 `session_id` 返回 404，应为 400（同族接口一律 400） | 补缺参校验 | 400 `MISSING_SESSION_ID` |
+>
+> 另补 `AGENT_SUGGESTED_QUESTIONS` 环境变量（43 此前未配，`/suggested-questions` 返回
+> `questions: null`，控制台首屏无推荐问题），现返回 4 条。
+>
+> 回归：t5 **63/63**（phase1 24/24、phase2 39/39）、t1 62/62、t2 70/70、t3 51/51、t4 67/67。
+>
+> `diaglite` / `diagagent`：两个二进制在 Pod 内均能正常启动（diaglite 完成语料索引并监听
+> `:8787`，diagagent 监听 `:8788`）。43 上未安装插件（三节点 plugin 列表均为空），
+> 故 agent 侧插件 cron 收编 `timex/cron` 这条路径在本环境无法触发（未验证）。
+>
 > **2026-12-09 11:36 全量重建部署（四个组件全部跟到上游最新）**：
 > 先把五个仓同步到远端最新（`git fetch` + 快进），再从**已提交的 SHA** 重建全部四个组件镜像，
 > 逐节点离线导入后滚动重启。构建上下文放在 `/tmp` 隔离目录，**不写共享部署仓的产物路径**，
@@ -107,7 +128,7 @@
 | manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
 | manage-service | `117d2b5`（含 Version/BuildCommit/BuildTime 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
 | manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
-| ai-service | `4ffbe2b`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
+| ai-service | `ca93b94`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain；+ 43 三缺陷修复：集群内出站放行 / 取消不毒化会话 / summary 缺参 400） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
 | manage-agent | `395931e`（插件 cron 收编 `timex/cron`；版本串 `0.1.2`，cgo 静态构建） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
 
 ## 版本标签 `deploy-2026-12-08`
