@@ -4,6 +4,42 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-09 15:00 深测（命令执行域 + 运维任务域）**：新增 `.deeptest/t6_command_ops.py`
+> （**87 项断言**），用一次性注册令牌造两个假 agent（用完即删），把「模板 → 渲染 → 下发 →
+> agent 租约 → 回传 → 记录查询」与「运维任务扇出 → 领取 → 回传 → 状态收敛 → 取消 / 重试」
+> 整条链路走通，并覆盖权限边界与参数边界。**不打开宿主机执行权限**：假 agent 只做 HTTP
+> 协议层交互（`GET /agents/:id/command-tasks`、`POST .../result`），不执行任何命令。
+>
+> **一、缺陷与修复（3 个）**
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `8f4d1db`（manage-service） | **PATCH 命令不支持部分更新**：`type/domain/params` 省略会沿用原值，`title/content` 省略却直接 400「title is required / command content is required」——同一接口两套语义，「只改描述」「只改超时」根本做不了 | Update 里 title/content 为空时沿用库中原值再走统一校验；注释写明 detail 仍是整体替换（IDL 字段非 optional，请求层无法区分「没传」与「传了空串」，要支持需先把 IDL 改成 proto3 optional） | 新增 `TestUpdateAcceptsPartialPatch`：修复前 `partial update: biz_code:1001 http_code:400 title is required` **失败**，修复后通过；43 上 `PATCH {"timeout_sec":45}` → 200 且 title/content 不变 |
+> | `f949e9d`（manage-service） | **运维任务 payload 不校验形状**：只校验 `json.Valid`，`"string"` / `123` / `true` / `[]` / `null` 都能建任务成功；而所有动作在 agent 侧都按对象取字段，必然解析失败——等于把注定失败的任务推到节点上 | 新增 `isJSONObject`，payload 必须是 JSON 对象（允许前后空白），否则 400 | 新增 `TestOpsTaskRejectsNonObjectPayload`（5 种非对象 + 3 种对象）：修复前 `payload "just-a-string" was accepted` **失败**，修复后通过 |
+> | `4c0ce0e`（manage-frontend） | **运维列表动作列被操作链接顶掉**：表格用 `<template #action>` 渲染「详情/取消/重试」，而「动作」列 colKey 也是 `action`——TDesign 插槽按 colKey 匹配且优先于字段，结果动作列显示一堆链接、真实动作名一列都不显示，「操作」列（`action_op`，无对应插槽）恒空白。同时动作与摘要都是未翻译的机器值（`restart`、`restart to 2 agents`） | 插槽改名 `#action_op` 与操作列对齐；动作列改渲染 `actionLabel()`、摘要列改渲染 `summaryLabel()`（新增 `utils/ops-labels.ts`，8 种动作中文名）；详情抽屉同步本地化 | 列表由「动作列=详情|重试、操作列空白」变为动作「重启（restart）」「插件操作（plugin_action）」「配置回取（config_fetch）」、摘要「重启 → 2 台主机」、操作「详情 | 取消 / 重试」按状态出现；历史任务 #110~#137 同样生效。新增 9 项单测，operations vitest **80/80** |
+>
+> **二、本轮深测覆盖到、未发现缺陷的部分**（都实际跑过）：内置命令 11 条与命令类型；命令 CRUD
+> 与重名 409、占位符必须已定义、参数名/list 选项/default 校验、timeout 上限与缺省回落到 120；
+> 内置命令只读（改/删 403）；预览渲染 shell 单引号转义（`a b; rm -rf /` 被安全转义）；
+> 多节点下发共享 batch、重复节点去重、空/不存在节点 400/404、跨项目 404；
+> agent 租约幂等（二次拉取不重复下发）、exit_code≠0 自动转 failed、重复回传不覆盖终态、
+> **他节点不能改写他人执行记录**、非法状态 400、超大输出截断并标记（262166 字节，末尾
+> `...[output truncated]`）、执行超时 `timeout_sec=1 + 60s grace` 被收割为 timeout；
+> 运维任务扇出/领取/回传/状态收敛（success / partial_success / failed）、取消幂等、失败目标重试生成新任务、
+> 全成功任务不再可重试、按 action 过滤；权限：非成员建命令/下发/读记录/建运维任务全部拒绝、
+> 用户令牌不能冒充 agent 领任务、成员可建命令但不能改他人命令、取消运维任务需项目管理员。
+>
+> **三、部署与回归**：manage-service 以 `f949e9d` 交叉编译（`/version` → `f949e9d`）、
+> 与前端镜像一并逐节点离线导入后滚动重启，6 个 Pod 全 Running、0 重启。
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 **78/78**、t6 **87/87**（共 **415 项**）。
+> manage-service `go test ./internal/...` 全绿；前端 operations vitest **80/80**、`typecheck:manage` 通过。
+>
+> **四、已知边界**：`command_actions` 与 `ops_tasks` 都没有删除/归档接口，深测产生的执行记录
+> 与运维任务会留在库里（命令模板、假 agent、测试用户均已按 id 删除，自定义命令残量为 0）。
+> 实测库内现有 **55 条 command_actions / 118 条 ops_tasks**，全部是历轮深测残留
+> （状态多为 failed / canceled / 等待执行），不影响业务；需要清理的话建议后续补一个按时间或
+> 批次归档/清理的接口，而不是直接改库。
+
 > **2026-12-09 13:40 深测（AI 助手域 + 监控指标域）**：新增 `.deeptest/t5_ai_metrics.py`
 > （**78 项断言**），覆盖 agent 接入链路（一次性注册令牌 → 注册 → 心跳 → 指标/插件数据上报 →
 > 鉴权边界）、监控指标查询域（原始样本 / 聚合 / 标签 / 元数据 / 越权 / 参数边界）、
