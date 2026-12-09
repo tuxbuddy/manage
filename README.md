@@ -15,7 +15,7 @@
 > | manage-service | `117d2b5` | 上游新增 3 提交（集群重名 409 / IP 格式校验 / 删节点级联清理） | `/app/server` `06b70e3e2911a895…` |
 > | ai-service | `4ffbe2b` | 领先 17 提交：接入 oagentkit `guardx`/`toolfail`/`textx`、context budget、steer/deadline/drain | `/usr/local/bin/ai-service` `c9d38d7189682d81…` |
 > | manage-frontend | `3ef7a61` | 无新提交，镜像与线上**字节一致**（`index.html` 哈希相同） | `index.html` `057c8cae922d8fb7…` |
-> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/ocm-agent` `e7169d77655e55ae…`（三节点一致） |
+> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/ocm-agent` `97a39ff0918bdc4f…`（三节点一致，cgo 静态） |
 >
 > manage-service 重新注入版本三元组（`Version` / `BuildCommit` / `BuildTime`），
 > `GET :30897/version` 现返回 `{version: 117d2b5, git_commit: 117d2b5acf06…, build_time: 2026-12-09T03:34:07Z}`——
@@ -25,6 +25,14 @@
 > 四组件「容器内哈希 == 本地构建哈希」逐一核对通过。
 > 另清理并发会话遗留的 21 个 `k8s-*` 项目（删前已双份备份数据库），
 > 现库内只剩 43 基线：**1 项目 / 3 主机（全在线）/ 1 环境**。
+>
+> **manage-agent 是这轮真正升级的组件**：上一版 agent 镜像从未重建，线上跑的还是旧 `ac6390c`；
+> 本轮重建后代码到 `395931e`。agent 必须 **cgo** 构建（依赖 `mattn/go-sqlite3`，
+> `CGO_ENABLED=0` 会把 sqlite3 驱动编成 stub，真用到时直接报错），
+> 且 `go.mod` 要求 go1.26 而构建器镜像是 go1.25 → 容器内 `GOTOOLCHAIN=auto` 自动拉 1.26 工具链。
+> 版本串由 `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version` 提供（**不是** `oekit/core/version`），
+> 注入 `Version=0.1.2` / `Commit=<full sha>` / `BuildDate=<UTC>` 后，
+> agent 日志与控制台「Agent 版本」列均显示 `0.1.2 (commit: 395931e…, built: 2026-12-09T03:45:55Z)`。
 >
 > **2026-12-09 11:30 深测第 4 轮（用户与权限域 + 资产与清单域）**：
 > 新增 `.deeptest/t4_users_assets.py`（67 项），覆盖此前从未深测的两块：
@@ -100,7 +108,7 @@
 | manage-service | `117d2b5`（含 Version/BuildCommit/BuildTime 注入，可溯源；集群重名 409 / IP 映射校验 / 删节点级联清理） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
 | manage-frontend | `3ef7a61`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
 | ai-service | `4ffbe2b`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
-| manage-agent | `395931e`（插件 cron 收编 `timex/cron`） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
+| manage-agent | `395931e`（插件 cron 收编 `timex/cron`；版本串 `0.1.2`，cgo 静态构建） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
 
 ## 版本标签 `deploy-2026-12-08`
 
@@ -317,6 +325,14 @@ bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 
 8. **容器里的 hostname 不是节点名**：agent 用 `os.Hostname()` 上报资产名，Pod 名会带 hash 后缀。
    解法是容器内 `unshare --uts` 新建 UTS 命名空间再 `hostname $NODE_NAME`（Downward API 取 `spec.nodeName`），
    busybox 自带这两个 applet，无需额外镜像依赖。
+9. **agent 不能用 `CGO_ENABLED=0` 构建**：`mattn/go-sqlite3` 在无 cgo 时会编成 stub，
+   `ongoing_tasks` 等 SQLite 能力在真用时才报错（构建期无任何提示，很容易漏过去）。
+   43 环境没有 linux/arm64 交叉 C 工具链，仍须在 arm64 容器里 `CGO_ENABLED=1` + `-extldflags -static` 构建。
+10. **agent 的版本串注入路径不是 `oekit/core/version`**：它来自
+   `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version`（字段 `Version` / `Commit` / `BuildDate`），
+   注错包路径时二进制照常构建、启动也照常，但日志与控制台永远显示 `dev (commit: unknown, built: unknown)`。
+   另外上游 `go.mod` 已要求 go1.26，而现成的 `golang:1.25-alpine` 构建器镜像升不动：
+   容器内加 `GOTOOLCHAIN=auto` 让 Go 自动拉对应工具链即可，不必重造构建镜像。
 
 ## 把节点关联进控制台（部门 / 环境 / 主机）
 
