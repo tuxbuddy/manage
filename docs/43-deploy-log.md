@@ -8,6 +8,21 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 16:40 修复「仓库详情直接打开整页空白」**（`manage-frontend b556533`）
+>
+> 上一段发现的问题这轮修掉了（并行会话把前端改动提交后，该文件回到干净状态，可以安全修改）。
+>
+> - 问题：访问 `#/manage/repositories/:id` 时 URL 上没有 `project_id`（直接打开、书签、刷新后
+>   query 丢失），详情页整页静默空白：仓库名/创建时间全空、软件包 0 条、无任何报错。
+> - 根因：`loadRepo()` 用 `route.query.project_id` 拉列表再 find，缺参数时 `projectId=0`
+>   请求失败并抛出，`reloadAll()` 被中断，包/任务/发布/定时同步全部不加载。
+> - 改动：`api.ts` 增加 `repositoryApi.get(id)`（走后端已有的 `GET /api/v1/repositories/:id`）；
+>   `loadRepo` 优先单查，失败再回退「按 project_id 列表扫描」，并吞掉异常不再打断后续加载。
+>
+> **43 实测**：带 `project_id` 与不带 `project_id` 两种 URL 各打开一次，
+> 后者现在能显示 `ab-blank-163242 / rpm / x86_64 / mirror`、镜像路径、允许上传=是、
+> 创建时间 `2026-12-10 16:32:42`；软件包页签列表也正常请求。测试仓库已删除（项目仓库回到 0）。
+
 > **2026-12-10 16:25 剩余 A/B 第二项：仓库详情「来源」列**
 >
 > `manage-service f9bb0fc` + `manage-frontend 3e2921b`。字段一直在 `RepositoryPackage.origin`，
