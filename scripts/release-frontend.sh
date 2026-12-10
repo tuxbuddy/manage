@@ -13,6 +13,16 @@ IMAGE="docker.io/tuxbuddy/manage-frontend:k3s43"
 NAMESPACE="${NAMESPACE:-manage}"
 EXPECT_MARK="${EXPECT_MARK:-chat-sender-chip}"
 
+# 发布锁：两个发布同时跑会互相覆盖 tag，锁住比事后对拍更省事。
+STATE_DIR="$ROOT/.deploy-state"
+mkdir -p "$STATE_DIR"
+LOCK="$STATE_DIR/frontend.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "另一个前端发布正在进行（$LOCK）；确认无进程后可删除该目录重试" >&2
+  exit 1
+fi
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+
 echo "== 1/6 构建前端（$FRONTEND）"
 cd "$FRONTEND"
 git rev-parse --short HEAD | sed "s/^/   HEAD: /"
@@ -72,4 +82,23 @@ if ! curl -fsS "$HOST/assets/$MARK_CHUNK_NAME" | grep -q "$EXPECT_MARK"; then
   exit 1
 fi
 echo "   ✓ 线上已是本次构建的产物"
+
+echo "== 7/7 记录发布基线（守护对拍用）"
+COMMIT="$(cd "$FRONTEND" && git rev-parse --short HEAD)"
+# 备份镜像：守护回滚时先 docker load 这份，再导入节点，避免本地 tag 已被别人覆盖。
+docker save "$IMAGE" | gzip -1 >"$STATE_DIR/frontend-image.tgz"
+cat >"$STATE_DIR/frontend-release.json" <<JSON
+{
+  "commit": "$COMMIT",
+  "index": "$INDEX_JS",
+  "mark_chunk": "$MARK_CHUNK_NAME",
+  "mark_text": "$EXPECT_MARK",
+  "image": "$IMAGE",
+  "image_config": "$CONFIG_DIGEST",
+  "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "host": "$HOST"
+}
+JSON
+echo "   基线: $STATE_DIR/frontend-release.json（入口 $INDEX_JS）"
+echo "   镜像备份: $STATE_DIR/frontend-image.tgz（$(du -h "$STATE_DIR/frontend-image.tgz" | cut -f1)）"
 echo "发布完成：$LIVE"
