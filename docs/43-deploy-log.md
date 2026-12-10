@@ -8,6 +8,59 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 11:45 原版逐页对比收尾（A 类 + B 类）**：新版控制台 `manage-frontend/src/pages/manage/*`
+> 与原版 `ocmanager/manager/frontend` 逐页比对（按承载表格的组件精确配对，避免把子组件词条算进来）。
+> 结论：**18 条路由全部对齐**，只差命名（原版 `/ocai/chat`「OCAI 智能助手」→ 新版 `/ai/chat`「AI 智能助手」）；
+> 页面内差异分三类——A 类「数据有、界面没显示」、B 类「后端缺字段/缺表」、C 类「新版重新设计」。
+> 本轮把 A 类和 B 类里**数据确实存在**的部分全部补齐，共 4 个提交。
+>
+> | 差异 | 类型 | 处理 |
+> | --- | --- | --- |
+> | 环境列表缺「创建人」 | B（无字段） | `Cluster.CreatedBy` 落库 + 列表按 ID 批量回填用户名 + 创建响应直接带名字；前端补列（`a6d1334`、`d75c9b2`） |
+> | 任务总览缺「开始时间 / 触发方式」 | B（无字段） | `RepositoryTask.StartedAt`/`TriggerSource`（列名 `trigger_source` 规避 SQL 保留字），6 处创建点分别写 manual/schedule/node；前端补列并中文化（`a6d1334`、`d75c9b2`） |
+> | 任务总览缺「结束时间 / 执行节点 / 失败摘要」 | A（数据已有） | `finished_at`/`storage_node_name`/`failure_summary` 接口早就有，只缺列配置；并行会话补了执行节点与失败摘要，本轮补结束时间 |
+> | 操作记录「请求BODY」 | 非差异 | 新版对应「详情」列（`detail_display`），只是改名 |
+>
+> **关键发现一：字段加在 app 层却被 IDL 吞掉。** `a6d1334` 把 `started_at`/`trigger` 加在
+> `app/repository.TaskView` 上，但 HTTP 层 `toTaskPB` 返回的是 IDL 生成的
+> `gen/http/model/repository.RepositoryTask`，该结构体没有这两个字段，序列化时整段丢弃——
+> 43 实测 `GET /api/v1/repositories/87/tasks` 只回 `id/type/status/created_at/finished_at`，
+> 前端两列恒为空。修复 `083878b`：按仓库既有惯例（`storage_node_id` 等「控制台扩展字段」）给该结构体补
+> `StartedAt`/`Trigger` 并映射；`started_at` 在视图里可空（pending 任务尚未开始），nil 时输出 0、
+> 前端渲染 `-`，不做假值填充。
+>
+> **关键发现二：手动同步被标成「定时」。** `TriggerSync` 同时服务接口/重试/异步同步与 30s 定时调度，
+> 上一轮一律写 `TriggerSource=schedule`，实测 `POST /repositories/87/sync` 落库就是 `schedule`。
+> 修复 `997e835`：拆出 `triggerSync(ctx, operator, id, trigger)`，`TriggerSync` 固定 manual、
+> 调度循环显式传 schedule；`failedRemoteTask`（异步兜底失败任务）同时补 `started_at` 与 manual。
+> 新增 `TestTaskTriggerSourceReflectsCaller` 覆盖手动检查/手动同步/调度同步/重试/列表回填五条路径。
+>
+> **43 实测（镜像 `997e835`，前端 `283dceb`）**
+>
+> - 接口：`{"id":176,"type":"repository_sync","trigger":"manual","started_at":1796874047}`（手动同步），
+>   同一仓库缺陷版本产生的旧任务是 `trigger":"schedule"`，与修复一致；
+>   列表接口 5 条任务全部带 `started_at`/`trigger`。
+> - 环境页：新建 `ab-check-113016` 返回 `created_by=1, creator_name=Administrator`，表头出现「创建人」，
+>   该行显示 Administrator；老环境 `k3s43`（`created_by=0`）显示空——历史数据无创建人，符合预期。
+> - 任务总览页：表头「创建时间 / 开始时间 / 结束时间 / 触发方式 / 执行节点 / 失败摘要 / 耗时」齐全，
+>   行内 手动 / 定时 分别正确，开始=结束=创建时间（`no enabled sources` 秒结）。
+> - 清理：测试仓库 `ab-repo-113021`（5 条任务）与测试环境 `ab-check-113016` 已删除；
+>   业务基线回到 1 环境（k3s43）/ 5 主机 / 0 仓库。
+> - 回归：t1–t8 共 **486 项全绿**（62+70+51+67+78+87+26+45，0 失败）。
+>
+> **仍未对齐（明确不做，避免假字段）**
+>
+> - 主机详情「用户/用户组/最后登录、网卡/mac、PCI、磁盘（挂载点/总大小/剩余/文件系统）」：新版库存模型只有
+>   `packages/patches/plugins/system_args` 四类，没有这四类采集与存储，需 agent 采集 + 4 张表 + 接口 + 4 个页签。
+> - 仓库节点「架构、磁盘已用/总量、节点组件版本、最近心跳、最近错误、空间检查」：`worker_version` /
+>   `last_heartbeat_at` / `message` 库里有值，但节点心跳协议只上报 `node_id + version`，
+>   架构与容量无上报通道；`RepositoryNodes.vue` 此刻正被并行会话修改，本轮不碰以免冲突。
+> - 仓库列表「源仓库/目标仓库」：新版放到「仓库运维」页（逐节点分发 + 分发导出），功能等价、位置不同，
+>   属 C 类重设计。
+> - C 类（主机列表多「负责人/最后心跳」、操作记录列重构、节点页改用接入/轮换令牌等）：新版有意增强，未回退。
+>
+> 本轮镜像从工作区干净树构建（提交前确认 `git status` 为空），部署后 `/version` = `997e835` 与本提交一致。
+
 > **2026-12-09 23:20 深测（插件快照写回健壮性，9 项）**：新增 `.deeptest/t12_snapshot_robust.py`，
 > 用假 agent 回传「重复名 / 空名 / 超列宽 / 脏字段 / 300 条」快照，验证 `persistPluginSnapshot`。
 > 修复前 4 项失败，修复后 **9/9** 通过，t11 回归仍 44/44。
