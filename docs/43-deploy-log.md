@@ -8,6 +8,24 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 12:40 仓库节点补「节点组件版本 / 最近心跳」+ 状态词表修复**：按约定先补这两列
+> （数据本就在库里，只是列表没展示），顺手挖出一个连带缺陷。
+>
+> | 问题 | 改动 | 提交 |
+> | --- | --- | --- |
+> | 仓库节点表没有原版的「节点组件版本 / 最近心跳」 | `StorageNode` 类型补 `worker_version`/`last_heartbeat_at`；节点表在「状态」后插入两列，心跳走 `formatTime`（local 节点无 worker 恒显示 `-`） | `8529bea` |
+> | 节点状态词表缺 `online`/`failed`：心跳把状态写成 online、探测失败写 failed，前端只认 success/ok/error/unknown → 在线节点显示「未探测」、统计「在线/正常」恒 0、按「正常」筛选筛不出机器 | `isOkStatus` 增 online；新增 `isFailedStatus`(failed/error) 替换三处字面 `'error'` 比较；`online` 显示「在线」；筛选项文案改「在线/正常」 | `29a1527` |
+>
+> **43 实测**：建 remote 节点 `ab-node-122821` → `/storage-nodes/:id/register` 取节点令牌 →
+> `POST /api/v1/repository-node/heartbeat`（`version=9.9.9-abtest`）→ 列表返回
+> `status=online, worker_version=9.9.9-abtest, last_heartbeat_at=2026-12-10T04:28:21Z`；
+> 页面状态列显示绿色「在线」，两列分别为 `9.9.9-abtest` / `2026-12-10 12:28:21`；
+> 统计 在线/正常 1、异常 0、未探测 0，按「在线/正常」筛选仍 1 行。测试节点已删除，
+> `/storage-nodes` 回到空列表。`npm run typecheck:manage` 通过。
+>
+> 仍未做：节点「架构 / 磁盘已用 / 总量 / 空间检查」——节点心跳协议只上报 `node_id + version`，
+> 没有容量与架构字段，需要给 repository-node worker 加采集与上报，控制台单方面补列只能显示 `-`。
+
 > **2026-12-10 11:45 原版逐页对比收尾（A 类 + B 类）**：新版控制台 `manage-frontend/src/pages/manage/*`
 > 与原版 `ocmanager/manager/frontend` 逐页比对（按承载表格的组件精确配对，避免把子组件词条算进来）。
 > 结论：**18 条路由全部对齐**，只差命名（原版 `/ocai/chat`「OCAI 智能助手」→ 新版 `/ai/chat`「AI 智能助手」）；
