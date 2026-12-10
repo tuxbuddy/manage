@@ -8,6 +8,25 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 17:05 剩余 A/B 第四项：软件包「入库时间」（B 类，加字段）**
+>
+> `manage-service cbcfbe4` + `manage-frontend 1e12584`。原版软件包列表有「入库时间」，
+> 包模型上根本没有时间字段，属于真·B 类。
+>
+> - 模型增 `RepositoryPackage.CreatedAt`（AutoMigrate 自动加列；历史数据零值）；
+> - 写时间集中在 dao 的 `stampPackageCreatedAt`：`Replace` / `Create` 两个入口统一补写，
+>   同步、上传、导入、批量应用四条路径全覆盖，零值才填不覆盖已有时间——避免以后新增入口漏写；
+> - `PackageView` / PB 扩展字段透出，零值输出 0（前端显示 `-`，不显示 1970 年）。
+>
+> **43 实测**（`/version` = `cbcfbe4`）：分片上传一个包（`ab-ct-pkg-2.0.1-1.x86_64.rpm`），
+> 列表返回 `created_at=1796893177`（2026-12-10 16:59:37），页面「入库时间」列显示同一时间。
+> 测试仓库与包已删除，项目仓库回到 0、主机仍 3 台。
+> 单测：`TestListPackagesExposesOrigin` 增断言（读回 created_at 非零）、
+> `TestToPackagePBMapsOrigin` 增断言（epoch 映射、零值输出 0）。
+>
+> **教训记录**：本轮改 dao 时误把「读前 14 行」的内容整体写回文件，导致 `repository.go`
+> 被截断；`git checkout --` 恢复后重做。局部读只能配合 edit，不能当整体重写的内容源。
+
 > **2026-12-10 16:40 修复「仓库详情直接打开整页空白」**（`manage-frontend b556533`）
 >
 > 上一段发现的问题这轮修掉了（并行会话把前端改动提交后，该文件回到干净状态，可以安全修改）。
