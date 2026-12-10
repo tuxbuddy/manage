@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# manage-service 守护：对拍 Pod imageID 与基线，被别的构建覆盖并重启后自动回滚。
+# 用法：watch-service.sh [--once|--dry-run|--force]
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+STATE_DIR="$ROOT/.deploy-state"
+STATE_FILE="$STATE_DIR/service-release.json"
+BACKUP_TAR="$STATE_DIR/service-image.tgz"
+LOG="$STATE_DIR/guard.log"
+COOLDOWN_FILE="$STATE_DIR/service-guard.last-rollback"
+FAIL_FILE="$STATE_DIR/service-guard.failures"
+IMAGE="docker.io/tuxbuddy/manage-service:k3s43"
+NAMESPACE="${NAMESPACE:-manage}"
+CONTEXT="${CONTEXT:-k3s43}"
+COOLDOWN_SEC="${COOLDOWN_SEC:-300}"
+
+DRY_RUN=0; FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --force) FORCE=1 ;;
+    --help|-h) sed -n "2,4p" "$0"; exit 0 ;;
+  esac
+done
+
+mkdir -p "$STATE_DIR"
+log() { printf "%s [svc] %s\n" "$(date "+%Y-%m-%d %H:%M:%S")" "$*" >>"$LOG"; [ -t 1 ] && printf "%s\n" "$*"; }
+
+if [ ! -f "$STATE_FILE" ]; then
+  log "no state file; run scripts/release-service.sh first"
+  exit 3
+fi
+state_get() {
+  node -e 'try{const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(j[process.argv[2]]||""))}catch(e){}' "$STATE_FILE" "$1"
+}
+EXPECT_ID="$(state_get pod_image_id)"
+EXPECT_COMMIT="$(state_get commit)"
+if [ -z "$EXPECT_ID" ]; then
+  log "state missing pod_image_id"
+  exit 3
+fi
+
+# verify: 0 一致 / 1 漂移 / 2 不可达或正在滚动
+verify() {
+  local out count
+  out="$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get pod -l app.kubernetes.io/name=manage-service \
+    -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}' 2>/dev/null)"
+  if [ -z "$out" ]; then
+    return 2
+  fi
+  count="$(printf '%s' "$out" | grep -c . || true)"
+  # 滚动更新期间会同时存在新旧 Pod，此时不下结论。
+  if [ "$count" -gt 1 ]; then
+    LIVE_ID="rolling"
+    return 2
+  fi
+  LIVE_ID="$out"
+  [ "$out" = "$EXPECT_ID" ] || return 1
+  return 0
+}
+
+notify() {
+  if command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"$1\" with title \"TuxBuddy manage-service 守护\"" >/dev/null 2>&1 || true
+  fi
+}
+
+verify; RC=$?
+if [ "$RC" -eq 0 ]; then
+  log "ok   image=${EXPECT_ID#sha256:} commit=$EXPECT_COMMIT"
+  echo 0 >"$FAIL_FILE" 2>/dev/null || true
+  exit 0
+fi
+if [ "$RC" -eq 2 ]; then
+  log "skip: ${LIVE_ID:-unreachable} (no action)"
+  exit 3
+fi
+
+log "DRIFT live=${LIVE_ID#sha256:} expected=${EXPECT_ID#sha256:} commit=$EXPECT_COMMIT"
+if [ "$DRY_RUN" -eq 1 ]; then
+  log "dry-run: would reload backup image and restart deploy/manage-service"
+  exit 1
+fi
+
+LAST="$(cat "$COOLDOWN_FILE" 2>/dev/null || echo 0)"
+NOW="$(date +%s)"
+case "$LAST" in ""|*[!0-9]*) LAST=0 ;; esac
+if [ "$FORCE" -eq 0 ] && [ $((NOW - LAST)) -lt "$COOLDOWN_SEC" ]; then
+  log "cooldown: $((COOLDOWN_SEC - (NOW - LAST)))s left, skip rollback"
+  exit 1
+fi
+echo "$NOW" >"$COOLDOWN_FILE"
+
+ROLLBACK_LOCK="$STATE_DIR/service-guard.rollback.lock"
+if ! mkdir "$ROLLBACK_LOCK" 2>/dev/null; then
+  log "another rollback in progress, skip"
+  exit 1
+fi
+trap 'rmdir "$ROLLBACK_LOCK" 2>/dev/null || true' EXIT
+
+log "ROLLBACK start (image backup: $([ -f "$BACKUP_TAR" ] && echo yes || echo missing))"
+if [ -f "$BACKUP_TAR" ]; then
+  docker load -i "$BACKUP_TAR" >>"$LOG" 2>&1 || { log "ROLLBACK failed: docker load"; exit 2; }
+fi
+
+cd "$ROOT" || exit 2
+IMAGES="$IMAGE" bash import-images.sh >>"$LOG" 2>&1 || { log "ROLLBACK failed: import"; exit 2; }
+kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout restart deploy/manage-service >>"$LOG" 2>&1
+kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout status deploy/manage-service --timeout=300s >>"$LOG" 2>&1
+sleep 3
+
+verify; RC=$?
+if [ "$RC" -eq 0 ]; then
+  log "RECOVERED image=${EXPECT_ID#sha256:}"
+  echo 0 >"$FAIL_FILE" 2>/dev/null || true
+  rm -f "$COOLDOWN_FILE" 2>/dev/null || true
+  exit 0
+fi
+FAILS=$(( $(cat "$FAIL_FILE" 2>/dev/null || echo 0) + 1 ))
+echo "$FAILS" >"$FAIL_FILE" 2>/dev/null || true
+log "ROLLBACK did not converge (attempt $FAILS, live=${LIVE_ID:-?})"
+if [ "$FAILS" -ge 2 ]; then
+  notify "manage-service 仍被覆盖：线上 ${LIVE_ID:-?}，期望 $EXPECT_ID"
+fi
+exit 2
