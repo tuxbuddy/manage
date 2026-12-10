@@ -11,7 +11,7 @@ TuxBuddy manage 套件的**部署与说明文档**仓库：Docker Compose / syst
 | 仓库 | 说明 | 语言/框架 |
 | --- | --- | --- |
 | [manage-service](https://github.com/tuxbuddy/manage-service) | 控制面（REST `/api/v1`、公开镜像源 `/repo/*`、旧 tRPC/TCP 兼容层） | Go · Hertz + oekit |
-| [manage-agent](https://github.com/tuxbuddy/manage-agent) | 管理节点 Agent（多发行版、插件、指标、运维任务执行） | Go（二进制名保留 `ocm-agent`） |
+| [manage-agent](https://github.com/tuxbuddy/manage-agent) | 管理节点 Agent（多发行版、插件、指标、运维任务执行） | Go |
 | [manage-frontend](https://github.com/tuxbuddy/manage-frontend) | 控制台（`/manage/*` 新控制台 + 旧页面资源） | Vue 3 + Vite + TDesign |
 | [manage](https://github.com/tuxbuddy/manage) | 部署物与文档（本仓库） | Markdown / Compose / systemd / Helm |
 
@@ -53,7 +53,7 @@ helm install manage ./k8s/manage -n manage --create-namespace -f my-values.yaml
 | [docs/deploy-systemd.md](docs/deploy-systemd.md) | systemd 单机部署：源码构建、单元文件、加固 |
 | [docs/agent-install.md](docs/agent-install.md) | 受管节点 Agent 安装（OpenCloudOS/CentOS/Ubuntu/Debian；HTTP 与旧 TCP 两种模式） |
 | [docs/config.md](docs/config.md) | service / frontend / agent 配置参考（YAML 与环境变量） |
-| [docs/migration.md](docs/migration.md) | 从旧系统 / ocm-agent 存量环境迁移（`cmd/migrate-legacy`） |
+| [docs/migration.md](docs/migration.md) | 从旧版控制面存量环境迁移（`cmd/migrate-legacy`） |
 | [docs/legacy-compat.md](docs/legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层说明 |
 | [docs/faq.md](docs/faq.md) | 常见问题 |
 
@@ -70,7 +70,7 @@ manage/
 │   └── values.yaml          #   组件开关、存储、密钥、镜像等参数
 ├── configs/                 # manage-service 基础配置（三种部署共用）
 ├── nginx/manage-console.conf # 控制台 Nginx 配置（代理 /api、/repo；三种部署共用）
-├── systemd/                 # manage-service / ocm-agent 单元
+├── systemd/                 # manage-service / manage-agent 单元
 ├── scripts/
 │   ├── build-images.sh      # 从兄弟仓库构建镜像（--multi-arch 支持 amd64+arm64）
 │   ├── install-agent.sh     # 受管节点一键安装 Agent（支持 DOWNLOAD_URL + SHA256）

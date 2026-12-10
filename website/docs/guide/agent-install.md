@@ -1,6 +1,6 @@
 # Agent 安装（受管节点）
 
-`manage-agent` 的运行时标识与旧版 ocm-agent 完全一致（二进制 `ocm-agent`、目录 `/opt/ocm-agent`、单元 `ocm-agent.service`），可以**原地替换升级**，也兼容旧控制面的 TCP 模式。
+`manage-agent` 的运行时标识与旧版 manage-agent 完全一致（二进制 `manage-agent`、目录 `/opt/manage-agent`、单元 `manage-agent.service`），可以**原地替换升级**，也兼容旧控制面的 TCP 模式。
 
 ## 支持的发行版
 
@@ -16,7 +16,7 @@
 ```bash
 # 仓库内构建（Linux 上）
 cd manage-agent
-make build STATIC=1        # 产物 bin/ocm-agent；STATIC=1 免依赖部署
+make build STATIC=1        # 产物 bin/manage-agent；STATIC=1 免依赖部署
 ```
 
 容器内交叉验证见 manage-agent 仓库 `scripts/`。
@@ -28,20 +28,20 @@ make build STATIC=1        # 产物 bin/ocm-agent；STATIC=1 免依赖部署
 ```bash
 sudo CONTROL_PLANE_URL=https://manage.example.com:18080 \
      REGISTER_TOKEN=<AGENT_REGISTER_TOKEN 或一次性注册令牌> \
-     ./install-agent.sh ./ocm-agent
+     ./install-agent.sh ./manage-agent
 
 # 也可直接给下载地址，并可选用 SHA256 校验完整性：
 sudo CONTROL_PLANE_URL=... REGISTER_TOKEN=... \
-     DOWNLOAD_URL=https://files.example.com/ocm-agent \
+     DOWNLOAD_URL=https://files.example.com/manage-agent \
      SHA256=<下载地址的 sha256> \
      ./install-agent.sh
 ```
 
-安装脚本完成：安装二进制 → 写 `/opt/ocm-agent/config.yaml`（`control_plane.enabled: true`）→ 装 systemd 单元并启动。
+安装脚本完成：安装二进制 → 写 `/opt/manage-agent/config.yaml`（`control_plane.enabled: true`）→ 装 systemd 单元并启动。
 
 ## 3. HTTP 模式配置项
 
-`/opt/ocm-agent/config.yaml` 的 `control_plane` 段：
+`/opt/manage-agent/config.yaml` 的 `control_plane` 段：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -54,7 +54,7 @@ sudo CONTROL_PLANE_URL=... REGISTER_TOKEN=... \
 | `execute_commands` | 是否执行控制台自定义命令（默认 false，按需打开） |
 | `command_poll_interval_sec` / `command_workers` | 命令轮询 |
 
-## 4. 旧 TCP 模式（兼容存量 ocm-agent）
+## 4. 旧 TCP 模式（兼容存量 manage-agent）
 
 存量 agent 无需升级，只要服务端开旧网关：
 
@@ -67,15 +67,15 @@ gateway_addrs:
 
 ## 5. 插件
 
-- 配置目录 `/opt/ocm-agent/plugin-conf/`，YAML 定义（name/exec_path/enable/cron）。
+- 配置目录 `/opt/manage-agent/plugin-conf/`，YAML 定义（name/exec_path/enable/cron）。
 - 内置：`sysinfo-collector`（硬件/包/服务采集）、`os-monitor`（CPU/内存/磁盘/网络指标）、`sample`（SDK 示例，`plugins/sdk` 为插件开发 SDK）。
 - 控制台可远程执行 run/stop/enable/disable 与 安装/卸载（以物料分发，重启 agent 生效）。
 
 ## 6. 验证
 
 ```bash
-systemctl status ocm-agent
-journalctl -u ocm-agent -f
+systemctl status manage-agent
+journalctl -u manage-agent -f
 # 控制台：项目 → Agent 列表 出现节点、心跳时间刷新
 ```
 

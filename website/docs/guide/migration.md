@@ -1,4 +1,4 @@
-# 从旧系统（ocm-agent）迁移
+# 从旧版控制面迁移
 
 `manage-service` 内置迁移工具 `cmd/migrate-legacy`，从**旧系统控制面数据库**（MySQL）读取存量数据写入新库；旧 SHA-512 密码自动保留并在用户首次登录时升级为 bcrypt。
 
@@ -52,7 +52,7 @@ go build ./cmd/migrate-legacy
 ## 控制台与 API 切换
 
 - 旧前端页面路由（`/instance`、`/repository*`、`/monitor`、`/ipDetail` 等）已全部重定向到 `/manage/*` 对应页面，无需要保留旧入口。
-- 外部系统若仍以旧 tRPC 调用：无需改造即可切换——新服务内置 167 个旧方法名的 JSON 适配（`/trpc.ocmanager.*`）与可选二进制协议监听，见 [legacy-compat.md](legacy-compat.md)。
+- 外部系统若仍以旧 tRPC 调用：无需改造即可切换——新服务内置 167 个旧方法名的 JSON 适配（`/trpc.manage.*`）与可选二进制协议监听，见 [legacy-compat.md](legacy-compat.md)。
 - 旧系统中的 `RegisterAccount`（本就不支持）与 `QueryJWTSecret`（暴露签名密钥）没有对应实现，属有意裁剪。
 
 ## 迁移后核对清单

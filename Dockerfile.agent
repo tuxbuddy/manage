@@ -10,11 +10,11 @@
 #     -t docker.io/tuxbuddy/manage-agent:k3s43 agent-dist
 FROM alpine:3.19
 
-COPY ocm-agent /usr/local/bin/ocm-agent
+COPY manage-agent /usr/local/bin/manage-agent
 
 # busybox 自带 unshare/hostname：容器内新建 UTS 命名空间并把 hostname 设成节点名，
 # 这样 agent 上报的资产名是真实节点名，而不是 Pod 名（Pod 名会带 hash 后缀）。
-RUN mkdir -p /opt/ocm-agent/data /opt/ocm-agent/var /opt/ocm-agent/plugin-conf
+RUN mkdir -p /opt/manage-agent/data /opt/manage-agent/var /opt/manage-agent/plugin-conf
 
-ENTRYPOINT ["/usr/local/bin/ocm-agent"]
-CMD ["-config", "/etc/ocm-agent/config.yaml"]
+ENTRYPOINT ["/usr/local/bin/manage-agent"]
+CMD ["-config", "/etc/manage-agent/config.yaml"]

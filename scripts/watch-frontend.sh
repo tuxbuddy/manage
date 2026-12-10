@@ -114,6 +114,14 @@ if [ "$FORCE" -eq 0 ] && [ $((NOW - LAST)) -lt "$COOLDOWN_SEC" ]; then
 fi
 echo "$NOW" >"$COOLDOWN_FILE"
 
+# 回滚互斥：launchd 与手工可能同时命中漂移，重复重启只会互相打断。
+ROLLBACK_LOCK="$STATE_DIR/guard.rollback.lock"
+if ! mkdir "$ROLLBACK_LOCK" 2>/dev/null; then
+  log "another rollback in progress, skip"
+  exit 1
+fi
+trap 'rmdir "$ROLLBACK_LOCK" 2>/dev/null || true' EXIT
+
 log "ROLLBACK start (image backup: $([ -f "$BACKUP_TAR" ] && echo yes || echo missing))"
 if [ -f "$BACKUP_TAR" ]; then
   if ! docker load -i "$BACKUP_TAR" >>"$LOG" 2>&1; then
@@ -139,6 +147,8 @@ RC=$?
 if [ "$RC" -eq 0 ]; then
   log "RECOVERED live=$EXPECT_INDEX"
   echo 0 >"$FAIL_FILE" 2>/dev/null || true
+  # 成功即清冷却：再被覆盖时下一次检查（≤1 分钟）立刻回滚，而不是等 5 分钟。
+  rm -f "$COOLDOWN_FILE" 2>/dev/null || true
   exit 0
 fi
 

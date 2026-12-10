@@ -5,7 +5,7 @@
 #   hostNetwork + hostPID   → agent 看到的是宿主机的网卡与进程，上报真实节点 IP/MAC
 #   UTS 命名空间（unshare）  → hostname 设成节点名，避免资产名变成 Pod 名
 #   挂载宿主 /etc/os-release、/etc/machine-id → 上报真实 OS（Ubuntu）与稳定 uuid
-#   挂载宿主 /opt/ocm-agent 与 / → 仓库配置/运维落盘对应上游的宿主机路径
+#   挂载宿主 /opt/manage-agent 与 / → 仓库配置/运维落盘对应上游的宿主机路径
 #
 # 高危开关：enable_ops / allow_plugin_management / enable_inventory 开启（运维任务、插件管理、清单）；
 # allow_upgrade / allow_restart / allow_package_install 保持关闭。
@@ -57,16 +57,16 @@ spec:
             - sh
             - -c
             - |
-              mkdir -p /opt/ocm-agent/data /opt/ocm-agent/var /opt/ocm-agent/plugin-conf /opt/ocm-agent/bin
+              mkdir -p /opt/manage-agent/data /opt/manage-agent/var /opt/manage-agent/plugin-conf /opt/manage-agent/bin
               for t in ausearch aureport auditctl augenrules; do
-                printf '#!/bin/sh\nexec chroot /host /usr/sbin/%s "$@"\n' "$t" > /opt/ocm-agent/bin/$t
-                chmod +x /opt/ocm-agent/bin/$t
+                printf '#!/bin/sh\nexec chroot /host /usr/sbin/%s "$@"\n' "$t" > /opt/manage-agent/bin/$t
+                chmod +x /opt/manage-agent/bin/$t
               done
           securityContext:
             privileged: true
           volumeMounts:
             - name: agent-root
-              mountPath: /opt/ocm-agent
+              mountPath: /opt/manage-agent
       containers:
         - name: manage-agent
           image: tuxbuddy/manage-agent:k3s43
@@ -75,7 +75,7 @@ spec:
           command:
             - /bin/sh
             - -c
-            - unshare --uts -- sh -c 'hostname "$NODE_NAME"; exec /usr/local/bin/ocm-agent -config /etc/ocm-agent/config.yaml'
+            - unshare --uts -- sh -c 'hostname "$NODE_NAME"; exec /usr/local/bin/manage-agent -config /etc/manage-agent/config.yaml'
           env:
             - name: NODE_NAME
               valueFrom:
@@ -85,16 +85,16 @@ spec:
             # 宿主 / 已挂到 /host，这里告知 agent 前缀，避免上报成 Pod 自己的账号与 overlay 盘。
             - name: OCM_HOST_ROOT
               value: /host
-            # /opt/ocm-agent/bin 是 initContainer 生成的宿主机工具包装脚本
+            # /opt/manage-agent/bin 是 initContainer 生成的宿主机工具包装脚本
             - name: PATH
-              value: "/opt/ocm-agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+              value: "/opt/manage-agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
           securityContext:
             privileged: true
           volumeMounts:
             - name: agent-root
-              mountPath: /opt/ocm-agent
+              mountPath: /opt/manage-agent
             - name: agent-config
-              mountPath: /etc/ocm-agent
+              mountPath: /etc/manage-agent
               readOnly: true
             - name: host-os-release
               mountPath: /etc/os-release
@@ -117,7 +117,7 @@ spec:
       volumes:
         - name: agent-root
           hostPath:
-            path: /opt/ocm-agent
+            path: /opt/manage-agent
             type: DirectoryOrCreate
         - name: agent-config
           secret:

@@ -10,7 +10,7 @@
 #     -v "$PWD/../manage-deploy-k3s43/agent-dist":/out \
 #     -v manage-go-mod-cache:/go/pkg/mod tuxbuddy/agent-builder:1.25 \
 #     go build -trimpath -tags osusergo,netgo -ldflags "-s -w -extldflags -static" \
-#     -o /out/ocm-agent ./cmd/ocm-agent
+#     -o /out/manage-agent ./cmd/manage-agent
 FROM docker.m.daocloud.io/library/golang:1.27-alpine
 
 # 逐个镜像源重试，任一成功即可（官方源优先，回退国内镜像）

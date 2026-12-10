@@ -4,7 +4,7 @@
 
 ## 1. 旧 tRPC JSON 适配（HTTP 主端口）
 
-- 挂载全部 **167 个**旧 `/trpc.ocmanager.*` 方法名（repository 73、repositorynode 9、instance/footstone/user 等全部服务前缀），将旧 JSON 请求翻译为内部 `/api/v1` REST，再按旧响应结构返回。
+- 挂载全部 **167 个**旧 `/trpc.manage.*` 方法名（repository 73、repositorynode 9、instance/footstone/user 等全部服务前缀），将旧 JSON 请求翻译为内部 `/api/v1` REST，再按旧响应结构返回。
 - 兼容旧请求形态：`spec`/`hierarchy`/`instance`/`user` 包装展平、`page_request` 分页、arch 枚举、ID 别名（ip/sn/uuid/asset_id/hostname → agent）、NEVRA → package_id 等。
 - 鉴权沿用旧 `X-Token`/`Authorization` 头（映射为 JWT）。
 - 未复刻的旧运行时：footstone/sysdiagnose/msg-etl/AI 的**旧后端实现**（对应功能在原生 REST 有新实现：sysdiagnose → 命令助手历史，msg-etl 指标链路 → 内置指标管道）。
@@ -21,7 +21,7 @@
 
 ## 3. 旧 Agent TCP 帧网关（可选监听）
 
-`AGENT_TCP_LISTEN_ADDR` 开启，为**未升级的存量 ocm-agent**服务：
+`AGENT_TCP_LISTEN_ADDR` 开启，为**未升级的存量 manage-agent**服务：
 
 | 帧 | 状态 |
 | --- | --- |

@@ -132,7 +132,7 @@ for m, p in routes:
 order = list(domain_names.values()) + ['repo（公开镜像源）', 'agent-ca（证书）']
 out = ['# REST API 总览', '',
        f'> 由 `scripts/gen-reference.sh` 从 manage-service 路由注册生成，共 **{len(routes)}** 条 `/api/v1` 路由；以代码为准。',
-       '', '控制面同时兼容旧系统：`/trpc.ocmanager.*`（JSON 与二进制 tRPC）与旧 TCP 帧网关，见 [旧系统兼容](/guide/legacy-compat)。',
+       '', '控制面同时兼容旧系统：`/trpc.manage.*`（JSON 与二进制 tRPC）与旧 TCP 帧网关，见 [旧系统兼容](/guide/legacy-compat)。',
        '', '认证：控制台走 JWT（`Authorization: Bearer`），Agent 走 `X-Agent-Token`；公开镜像源 `/repo/*` 无需认证。', '']
 for d in order + sorted(k for k in by if k not in order):
     items = by.get(d)

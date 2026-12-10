@@ -2,7 +2,7 @@
 
 > 由 `scripts/gen-reference.sh` 从 manage-service 路由注册生成，共 **201** 条 `/api/v1` 路由；以代码为准。
 
-控制面同时兼容旧系统：`/trpc.ocmanager.*`（JSON 与二进制 tRPC）与旧 TCP 帧网关，见 [旧系统兼容](/guide/legacy-compat)。
+控制面同时兼容旧系统：`/trpc.manage.*`（JSON 与二进制 tRPC）与旧 TCP 帧网关，见 [旧系统兼容](/guide/legacy-compat)。
 
 认证：控制台走 JWT（`Authorization: Bearer`），Agent 走 `X-Agent-Token`；公开镜像源 `/repo/*` 无需认证。
 

@@ -12,14 +12,14 @@
 gateway_addrs: []
 heartbeat_interval_sec: 60
 
-data_dir: /opt/ocm-agent/data
-plugins_conf_dir: /opt/ocm-agent/plugin-conf
+data_dir: /opt/manage-agent/data
+plugins_conf_dir: /opt/manage-agent/plugin-conf
 
 cgroup:
   enabled: false
   cpu_percent: 50
   memory_mb: 256
-  cgroup_path: /sys/fs/cgroup/ocm-agent
+  cgroup_path: /sys/fs/cgroup/manage-agent
 
 log:
   level: info
@@ -49,7 +49,7 @@ control_plane:
   heartbeat_interval_sec: 60
   apply_repositories: true
   repo_apply_root: "/host"
-  state_file: "/opt/ocm-agent/data/http-agent-state.json"
+  state_file: "/opt/manage-agent/data/http-agent-state.json"
   execute_commands: true
   command_poll_interval_sec: 5
   command_workers: 2
@@ -65,7 +65,7 @@ control_plane:
   allow_restart: false
   allow_package_install: false
   allow_plugin_management: true
-  plugin_socket: "/opt/ocm-agent/var/chan.sock"
+  plugin_socket: "/opt/manage-agent/var/chan.sock"
   enable_metrics: true
   metrics_interval_sec: 60
   enable_inventory: true

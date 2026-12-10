@@ -17,7 +17,7 @@ SQLite：停服后删除/重建 admin 行最简单的方式是删库重新初始
 共享令牌（`AGENT_REGISTER_TOKEN`，头 `X-Agent-Token`）或一次性令牌不匹配；注意共享令牌不会被当作一次性令牌消费，两者可用同一值。
 
 **Q：Agent 显示离线但进程在跑？**
-心跳 180s 超时判离线。查 `journalctl -u ocm-agent`、网络到 `base_url` 的连通性、反向代理是否透传 `/api/v1/agents/*`。
+心跳 180s 超时判离线。查 `journalctl -u manage-agent`、网络到 `base_url` 的连通性、反向代理是否透传 `/api/v1/agents/*`。
 
 **Q：插件不运行？**
 HTTP 模式下插件管理默认开启；确认 `plugin-conf` YAML `enable: true`，控制台实例详情 → 插件 页可远程 run/enable。

@@ -39,11 +39,11 @@ curl -s http://127.0.0.1:18080/health     # {"code":0,...} 即正常
 把二进制与安装脚本拷到任一 Linux 主机（OpenCloudOS / CentOS / Ubuntu / Debian 均可）：
 
 ```bash
-scp bin/ocm-agent scripts/install-agent.sh node:/tmp/
+scp bin/manage-agent scripts/install-agent.sh node:/tmp/
 ssh node
 sudo CONTROL_PLANE_URL=http://<控制台主机> \
      REGISTER_TOKEN=<你的 AGENT_REGISTER_TOKEN> \
-     ./install-agent.sh ./ocm-agent
+     ./install-agent.sh ./manage-agent
 ```
 
 验证：控制台 项目 → 实例列表 出现该节点且在线（默认离线阈值 180s）。

@@ -663,7 +663,7 @@
 > | manage-service | `117d2b5` | 上游新增 3 提交（集群重名 409 / IP 格式校验 / 删节点级联清理） | `/app/server` `06b70e3e2911a895…` |
 > | ai-service | `4ffbe2b` | 领先 17 提交：接入 oagentkit `guardx`/`toolfail`/`textx`、context budget、steer/deadline/drain | `/usr/local/bin/ai-service` `c9d38d7189682d81…` |
 > | manage-frontend | `3ef7a61` | 无新提交，镜像与线上**字节一致**（`index.html` 哈希相同） | `index.html` `057c8cae922d8fb7…` |
-> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/ocm-agent` `97a39ff0918bdc4f…`（三节点一致，cgo 静态） |
+> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/manage-agent` `97a39ff0918bdc4f…`（三节点一致，cgo 静态） |
 >
 > manage-service 重新注入版本三元组（`Version` / `BuildCommit` / `BuildTime`），
 > `GET :30897/version` 现返回 `{version: 117d2b5, git_commit: 117d2b5acf06…, build_time: 2026-12-09T03:34:07Z}`——
@@ -678,7 +678,7 @@
 > 本轮重建后代码到 `395931e`。agent 必须 **cgo** 构建（依赖 `mattn/go-sqlite3`，
 > `CGO_ENABLED=0` 会把 sqlite3 驱动编成 stub，真用到时直接报错），
 > 且 `go.mod` 要求 go1.26 而构建器镜像是 go1.25 → 容器内 `GOTOOLCHAIN=auto` 自动拉 1.26 工具链。
-> 版本串由 `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version` 提供（**不是** `oekit/core/version`），
+> 版本串由 `github.com/tuxbuddy/manage-agent/internal/version` 提供（**不是** `oekit/core/version`），
 > 注入 `Version=0.1.2` / `Commit=<full sha>` / `BuildDate=<UTC>` 后，
 > agent 日志与控制台「Agent 版本」列均显示 `0.1.2 (commit: 395931e…, built: 2026-12-09T03:45:55Z)`。
 >
@@ -857,7 +857,7 @@ docker 本地 `.Id` 是 manifest list 摘要，与 containerd 记录的 config d
 | `hostPID: true` | 任务/运维能看宿主进程 |
 | `unshare --uts` + `hostname $NODE_NAME` | 新建 UTS 命名空间把 hostname 设成**真实节点名**（否则上报的是 Pod 名）。busybox 自带 unshare/hostname，Alpine 基础镜像即可 |
 | 挂载宿主 `/etc/os-release`、`/etc/machine-id` | 上报真实 OS（Ubuntu 24.04）与稳定 uuid |
-| 挂载宿主 `/opt/ocm-agent`、`/`→`/host` | 数据目录持久化；仓库配置落到宿主机 `/host/etc/...` |
+| 挂载宿主 `/opt/manage-agent`、`/`→`/host` | 数据目录持久化；仓库配置落到宿主机 `/host/etc/...` |
 | `control_plane.enabled: true` | 走 HTTP 控制面（`http://manage-service.manage.svc.cluster.local:18080`），不建 TCP 帧连接 |
 
 高危开关**全部保持关闭**：`execute_commands`、`enable_ops`、`allow_upgrade`、`allow_restart`、
@@ -925,8 +925,8 @@ docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
   -e GOSUMDB=sum.golang.google.cn \
   docker.m.daocloud.io/library/golang:1.27-alpine \
   sh -c 'apk add --no-cache gcc musl-dev && go build -trimpath -tags osusergo,netgo \
-    -ldflags "-s -w -extldflags -static -X gitee.com/OpenCloudOS/ocmanager/tms/pkg/version.Version=0.1.0" \
-    -o /out/ocm-agent ./cmd/ocm-agent'
+    -ldflags "-s -w -extldflags -static -X github.com/tuxbuddy/manage-agent/internal/version.Version=0.1.0" \
+    -o /out/manage-agent ./cmd/manage-agent'
 docker build --platform linux/arm64 \
   -f ../manage-deploy-k3s43/Dockerfile.agent \
   -t docker.io/tuxbuddy/manage-agent:k3s43 ../manage-deploy-k3s43/agent-dist
@@ -962,11 +962,11 @@ bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 
    两边 digest 一致才算导到位；随后 `deploy.sh restart` 才会让 Pod 用上新镜像。
 5. GitHub SSH 通道时通时不通（本次多次 `Connection to ... port 22: Operation timed out`），
    克隆/拉取要带重试；判断是否最新要用 `git ls-remote` 直接比远端 HEAD。
-6. **agent 的 `tms/proto` 依赖曾经拉不到**：`gitee.com/OpenCloudOS/ocmanager/tms/proto` 报
+6. **agent 的 `tms/proto` 依赖曾经拉不到**：`github.com/tuxbuddy/manage-agent/plugins/protocol` 报
    `invalid version: unknown revision 10fa3415a2cc`。真实原因是 **goproxy.cn / 腾讯云 / 华为云
    代理都能取到该模块**（gitee 仓库本身也是公开可匿名 clone 的），当时是瞬时网络故障叠加代理回退策略不对。
    现在统一用 `GOPROXY=https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct`。
-   万一代理仍失败：`git clone https://gitee.com/OpenCloudOS/ocmanager.git` 后用 `replace` 指向本地路径。
+   万一代理仍失败：`git clone https://github.com/tuxbuddy/manage-agent.git` 后用 `replace` 指向本地路径。
 7. **agent 需要 cgo（mattn/go-sqlite3），本机没有 arm64 交叉 C 工具链**：
    在 `golang:1.27-alpine` 容器里构建（容器本身就是 arm64），`-extldflags -static` 产出静态二进制，
    同一份产物可跑在 glibc（Ubuntu 24.04 节点）与 musl 上。
@@ -977,7 +977,7 @@ bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 
    `ongoing_tasks` 等 SQLite 能力在真用时才报错（构建期无任何提示，很容易漏过去）。
    43 环境没有 linux/arm64 交叉 C 工具链，仍须在 arm64 容器里 `CGO_ENABLED=1` + `-extldflags -static` 构建。
 10. **agent 的版本串注入路径不是 `oekit/core/version`**：它来自
-   `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version`（字段 `Version` / `Commit` / `BuildDate`），
+   `github.com/tuxbuddy/manage-agent/internal/version`（字段 `Version` / `Commit` / `BuildDate`），
    注错包路径时二进制照常构建、启动也照常，但日志与控制台永远显示 `dev (commit: unknown, built: unknown)`。
    2026-12-09 起三个服务统一到 **go 1.27**（`go.mod` 的 `go` 指令），构建器镜像也随之换成
    `golang:1.27-alpine`；镜像内加 `GOTOOLCHAIN=local` 就够，不再依赖自动拉工具链。
@@ -1196,7 +1196,7 @@ manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个
 
   然后 `augenrules --load`。命令助手运行时用 `auditctl -w ... -k ...` 加的规则只在内核里，重启即失效。
 - **容器里怎么拿到工具**：agent 镜像是 alpine，没有 `ausearch/aureport/auditctl`。DaemonSet 的
-  `prepare` initContainer 会在宿主 `/opt/ocm-agent/bin` 下生成 `chroot /host /usr/sbin/<tool>` 包装
+  `prepare` initContainer 会在宿主 `/opt/manage-agent/bin` 下生成 `chroot /host /usr/sbin/<tool>` 包装
   脚本，容器 PATH 首位加上该目录；`/var/log/audit` 以只读方式挂进容器，供直接 `grep` 日志。
   这样不用为几个命令重打 agent 镜像。
 - **执行开关**：`control_plane.execute_commands: true`（agent 不开启时命令只会停在「等待执行」，

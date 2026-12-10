@@ -6,7 +6,7 @@ frontend-context/dist/
 ai-dist/ai-service
 ai-dist/diaglite
 ai-dist/diagagent
-agent-dist/ocm-agent
+agent-dist/manage-agent
 # 发布基线 / 镜像备份 / 守护日志（本机状态，不入库）
 .deploy-state/
 # 系统杂项与临时产物

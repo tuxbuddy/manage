@@ -62,8 +62,8 @@
 常用段（完整示例见 manage-agent 仓库 `config.yaml.example`）：
 
 ```yaml
-data_dir: /opt/ocm-agent/data
-plugins_conf_dir: /opt/ocm-agent/plugin-conf
+data_dir: /opt/manage-agent/data
+plugins_conf_dir: /opt/manage-agent/plugin-conf
 heartbeat_interval_sec: 60
 cgroup:            # 资源限制（v1 自动发现挂载控制器；v2 join 后启用控制器）
   enabled: false

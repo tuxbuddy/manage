@@ -1,17 +1,17 @@
 [Unit]
-Description=manage-agent (ocm-agent)
+Description=Manage Agent
 Documentation=https://github.com/tuxbuddy/manage-agent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/ocm-agent/ocm-agent -config /opt/ocm-agent/config.yaml
+ExecStart=/opt/manage-agent/manage-agent -config /opt/manage-agent/config.yaml
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
 
-# 二进制名与路径保持 /opt/ocm-agent，兼容旧版安装/升级脚本。
+# 安装目录与二进制名固定为 manage-agent，升级脚本按此路径覆盖。
 NoNewPrivileges=true
 PrivateTmp=true
 

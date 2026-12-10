@@ -36,7 +36,7 @@ manage 套件的文档按「入门 → 架构 → 用户指南 → 参考 → FA
 | [配置参考](config.md) | service / frontend / agent 配置（YAML 与环境变量） |
 | [REST API 总览](../reference/api-overview.md) | 201 条 `/api/v1` 路由分组 |
 | [数据模型](../reference/data-model.md) | 53 张表的分组清单 |
-| [迁移指南](migration.md) | 从 旧系统 / ocm-agent 存量环境迁移 |
+| [迁移指南](migration.md) | 从 旧系统 / manage-agent 存量环境迁移 |
 | [旧系统兼容](legacy-compat.md) | 旧 tRPC（JSON/二进制）与旧 TCP 帧兼容层 |
 
 ## 运维与开发

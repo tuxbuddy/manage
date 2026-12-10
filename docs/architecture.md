@@ -17,7 +17,7 @@
                      ▲          ▲
         注册/心跳/任务 │          │ 指标上报
                  ┌─────────────────────────────┐
-   受管节点 ────► │ manage-agent (ocm-agent)     │
+   受管节点 ────► │ manage-agent (manage-agent)     │
                  │  插件：sysinfo/os-monitor/…  │
                  └─────────────────────────────┘
                      │ 仓库分发（pull 模型）
@@ -30,7 +30,7 @@
 | 组件 | 仓库 | 说明 |
 | --- | --- | --- |
 | manage-service | tuxbuddy/manage-service | 控制面单二进制。项目/用户/实例/软件仓库/运维任务/指标/审计；内置 RPM/DEB 私有仓库（同步、发布、GPG 签名、版本保留与 GC）；旧 tRPC 与旧 TCP 兼容层内置 |
-| manage-agent | tuxbuddy/manage-agent | 受管节点 Agent，二进制名保留 `ocm-agent`（路径 `/opt/ocm-agent`、单元 `ocm-agent.service` 与旧版一致，便于原地升级）。插件框架 + 指标采集 + 运维任务执行 + 仓库配置下发 |
+| manage-agent | tuxbuddy/manage-agent | 受管节点 Agent（`/opt/manage-agent`、单元 `manage-agent.service`，存量节点用迁移脚本原地升级）。插件框架 + 指标采集 + 运维任务执行 + 仓库配置下发 |
 | manage-frontend | tuxbuddy/manage-frontend | Vue 3 + TDesign。新控制台在 `/manage/*`；旧系统 页面路由已全部重定向到新控制台 |
 | repository-node | manage-service 仓库内 `cmd/repository-node` | 远程发布节点工作进程：向服务注册（一次性 enrollment token 换 node-token），轮询认领同步/发布/分发任务并回执；也可 `-listen` 起被动 HTTP 服务模式 |
 
@@ -41,7 +41,7 @@
 | 18080 | manage-service | 总是 | 控制台 REST API + 公开镜像源 `/repo/<id>/current\|revisions/...`（无 JWT） |
 | 80 | frontend (Nginx) | 总是 | 控制台静态资源，反代 `/api`、`/repo` |
 | 自定（如 18081） | service agent HTTP 监听 | `AGENT_HTTP_LISTEN_ADDR` | 专用 Agent 直连入口，建议配 mTLS（`AGENT_TLS_*`） |
-| 自定（如 8989） | 旧 TCP 帧网关 | `AGENT_TCP_LISTEN_ADDR` | 仅当存在未升级的存量 ocm-agent 时开启 |
+| 自定（如 8989） | 旧 TCP 帧网关 | `AGENT_TCP_LISTEN_ADDR` | 仅当存在未升级的存量 manage-agent 时开启 |
 | 自定（如 8990） | 旧 tRPC 二进制协议 | `LEGACY_TRPC_LISTEN_ADDR` | 外部系统仍以 tRPC 调用时开启 |
 | 19090 | repository-node 被动模式 | `-listen` | 远程发布节点的 HTTP 服务（node-token 鉴权） |
 | 3306 / 8123 | MySQL / ClickHouse | profile | 可选依赖，默认不启用 |
