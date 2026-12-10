@@ -140,6 +140,9 @@ spec:
             # 43 目前没有需要二次确认的写操作，验证完可置 "0" 或删除本项。
             - name: AI_CONFIRM_PROBE
               value: "1"
+            # 本地知识库语料目录（ConfigMap 挂载）：命中后回 retrieval/citation。
+            - name: AGENT_CORPUS_DIR
+              value: /etc/ai-corpus
           ports:
             - name: http
               containerPort: 18000
@@ -170,6 +173,9 @@ spec:
             - name: config
               mountPath: /etc/ai
               readOnly: true
+            - name: corpus
+              mountPath: /etc/ai-corpus
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -177,6 +183,9 @@ spec:
         - name: config
           configMap:
             name: ai-service-config
+        - name: corpus
+          configMap:
+            name: ai-corpus
 ---
 apiVersion: v1
 kind: Service
