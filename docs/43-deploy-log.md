@@ -8,6 +8,31 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 21:25 追到 `/version=dev` 的真根因：发布脚本没带 ldflags + 守卫按基线回滚**
+>
+> 上一段的「用干净树重建」部署后 `/version` 又变回 `dev`，且 ReplicaSet 每 1~2 分钟就换一个。
+> 继续查下去，不是别人在抢 tag，而是**我们自己的发布链路有两个问题**：
+>
+> 1. **`scripts/release-service.sh` 编译时没带 ldflags**（`go build -buildvcs=false -trimpath -o server ./cmd/server`），
+>    二进制自报 `version=dev`。对照：`release-ai-service.sh` 一直是带 `-ldflags "$LDFLAGS"` 的，
+>    只有 service 这条漏了——所以任何走「正规发布脚本」的部署，`/version` 都不可辨识。
+>    **已修**：补 `-X version.Version/BuildCommit/BuildTime`（短 SHA + 全长 SHA + UTC 构建时间）。
+> 2. **`scripts/watch-service.sh` 守护按基线回滚**：它把 Pod 的 `imageID` 与
+>    `.deploy-state/service-release.json` 里的 `pod_image_id` 对拍，不一致就回滚。
+>    我前两次是手动 `docker tag + import + rollout`，**没有更新基线**，于是每次部署后几十秒内
+>    就被守卫拉回旧镜像——看起来像「有人反复覆盖」，实际是守护在自愈。
+>
+> **正确姿势**（这次按它做）：`docker save` 刷新 `.deploy-state/service-image.tgz` → 灌入 → 重启 →
+> 读回新 Pod 的 imageID 写进 `service-release.json`。这样基线与实际一致，守卫自检 `ok`。
+>
+> **43 实测**：`bash scripts/watch-service.sh --once` 输出
+> `ok image=e8721662… commit=a3724e0`；90 秒后 `/version` 仍为
+> `{"version":"a3724e0","build_time":"2026-12-10T13:10:29Z","git_commit":"a3724e02d1e4…"}`，
+> 期间无新重启事件。白名单准入仍在新构建里；回归 t1–t14 575 项全绿在上一轮同一份代码上已跑过。
+>
+> **留给后续**：以后任何人发布 service 都必须走 `scripts/release-service.sh`（它会写基线），
+> 手动 `kubectl rollout restart` 而不更新基线，一定会被守卫回滚。
+
 > **2026-12-10 21:25 用干净树 + SHA ldflags 重建 manage-service，`/version` 恢复可辨识**
 >
 > 先与并行会话确认（`mvs_d0f9864e`，动 org/plugin/ops 的那条线）：「已不影响，按你的方案用干净 HEAD 重建即可」。

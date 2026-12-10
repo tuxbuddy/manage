@@ -26,9 +26,17 @@ build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 echo "== 1/6 交叉编译（linux/arm64）"
 cd "$SERVICE"
+FULL="$(git rev-parse HEAD)"
 echo "   HEAD: $commit"
+# 必须注入版本信息：不注入时二进制自报 version=dev，/version 就永远无法分辨是哪个提交
+# （ai-service 的发布脚本一直带着 -ldflags，service 这条漏了）。
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
-  go build -buildvcs=false -trimpath -o "$ROOT/service-dist/server" ./cmd/server
+  go build -buildvcs=false -trimpath \
+  -ldflags "-s -w \
+    -X github.com/oekit/core/version.Version=$commit \
+    -X github.com/oekit/core/version.BuildCommit=$FULL \
+    -X github.com/oekit/core/version.BuildTime=$build_date" \
+  -o "$ROOT/service-dist/server" ./cmd/server
 echo "   完成：service-dist/server（$(du -h "$ROOT/service-dist/server" | cut -f1)）"
 
 echo "== 2/6 构建 arm64 镜像"
