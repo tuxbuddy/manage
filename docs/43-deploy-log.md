@@ -8,6 +8,26 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 16:25 剩余 A/B 第二项：仓库详情「来源」列**
+>
+> `manage-service f9bb0fc` + `manage-frontend 3e2921b`。字段一直在 `RepositoryPackage.origin`，
+> 但 app 层 `PackageView` 没有它、PB 也没有，序列化时被丢弃。现在 PackageView 透出、
+> PB 按惯例补控制台扩展字段、前端列按中文显示（同步 / 上传），缺失显示 `-`。
+>
+> **43 实测**（`/version` = `f9bb0fc`）：用分片上传造一个包（`begin → PUT chunk → complete`，
+> 文件名 `ab-src-pkg-1.0.1-1.x86_64.rpm`），接口返回 `"origin": "upload"`；
+> 仓库详情「软件包」页签列表显示 `ab-src-pkg / 1.0.1-1 / x86_64 / 上传 / f5a5fd42 / 64 B`。
+> 测试仓库与包已删除，项目仓库回到 0。单测：`TestListPackagesExposesOrigin`、
+> `TestToPackagePBMapsOrigin`。
+>
+> **本轮新发现（未修，下一项）**：直接打开或刷新 `#/manage/repositories/:id`（URL 上没有
+> `project_id`）时，详情页整页静默空白——仓库名、创建时间全空，软件包列表也是 0，
+> 但没有任何报错。原因：`loadRepo()` 用 `route.query.project_id` 拉列表再 find，
+> 缺参数时 `projectId=0` 请求失败并中断 `reloadAll()`，后续包/任务/发布全部不加载。
+> 修法：优先用已有的 `GET /api/v1/repositories/:id` 单查，失败再回退列表扫描，
+> 并让 `loadRepo` 不再抛出打断后续加载。该文件当前正被并行会话改动（AI 分析面板），
+> 为避免把对方在途改动卷进提交，本轮未动。
+
 > **2026-12-10 15:55 逐页复核剩余 A/B 差异并修第一项（仓库节点三张子表）**
 >
 > **本轮把 18 条路由重新逐页核了一遍**（按承载表格的组件配对，列级比对），剩余 A/B 差异只有两处，
