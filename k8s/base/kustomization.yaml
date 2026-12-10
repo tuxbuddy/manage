@@ -28,6 +28,8 @@ configMapGenerator:
       - ai-corpus/faq.md
       - ai-corpus/config.md
       - ai-corpus/deploy-docker.md
+      - ai-corpus/backup-restore.md
+      - ai-corpus/k8s-ops.md
 
 generatorOptions:
   # 固定 ConfigMap 名（不做 hash 后缀），Deployment 引用保持稳定
