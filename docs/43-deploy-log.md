@@ -8,6 +8,27 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 14:05 软件包清单修复（同一个「容器 vs 宿主」根因）**：上一轮补主机资产时提到
+> 「主机详情软件包恒为 0」，这轮接着修掉。
+>
+> **问题**：agent 跑在 alpine 容器里，容器只有 apk，没有 `rpm` / `dpkg-query`，
+> `collectPackages` 直接返回 nil，控制台「软件包」页永远是「共 0 个包」——不是没装包，是没采到。
+>
+> **改动**（`manage-agent 61e27e9`）：k8s 部署（`OCM_HOST_ROOT` 非空）时改读宿主
+> `/var/lib/dpkg/status`，按 RFC822 stanza 解析；只收 `Status: install ok installed` 的包
+> （config-files / deinstall 的残留记录不算安装）；Version 按与容器内 `dpkg-query` 分支同一规则
+> 拆成 version + release，并去掉 epoch 前缀（否则版本列会显示成 `1:8.5.0`）。裸机 / systemd
+> 部署没有 `OCM_HOST_ROOT`，仍走本地命令，行为不变。
+>
+> **43 实测**：三台节点软件包 **679 / 680 / 679** 条，形如
+> `adduser 3.137ubuntu1 all`、`apparmor 4.0.1really4.0.1 0ubuntu0.24.04.7 arm64`；
+> 主机详情页显示「共 679 个包」并列出真实行。单测 `TestParseDpkgStatus` 覆盖
+> config-files 残留被跳过、epoch/release 拆分、畸形行忽略。
+>
+> **仍然不支持**：RPM 系主机（CentOS/OpenCloudOS）在 k8s 部署下取不到包清单——rpmdb 是
+> sqlite / BerkeleyDB 二进制，解析 rpm 头部需要 rpm 库，不在镜像里硬啃。取不到时保持 0 个包，
+> 不编造数据；该场景需要给镜像装 rpm 客户端或改由宿主机侧采集。
+
 > **2026-12-10 13:40 主机资产四类（用户 / 网卡 / PCI / 磁盘）——B 类最后一块**：原版主机详情有这四个页签，
 > 新版一直没有。根因不在控制台：agent 的清单上报只有「软件包 / 补丁 / 插件 / 内核参数」四类，
 > 这四类资产从来没采过（sysinfo-collector 插件里有类似采集，但该插件在 43 上没跑，plugin-data 表是空的）。
