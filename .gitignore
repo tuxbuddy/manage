@@ -15,3 +15,6 @@ agent-dist/manage-agent
 *.tmp
 .env
 *.tgz
+
+# agent 舰队升级用的本地节点名单（含内网地址，不入公开仓库）
+hosts/
