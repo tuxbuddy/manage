@@ -28,6 +28,23 @@ echo "== 1/6 交叉编译（linux/arm64）"
 cd "$SERVICE"
 FULL="$(git rev-parse HEAD)"
 echo "   HEAD: $commit"
+# 从哪棵树构建：默认用 git archive HEAD 的干净树。
+# 原因：/version 记录的是 HEAD，但工作区若带着别人的未提交改动，镜像内容与版本标签就会不一致
+#（线上出现过「标签 4b7ccd6、实际是 HEAD+WIP」）。确实要发工作区状态时显式 ALLOW_DIRTY=1。
+if [ "${ALLOW_DIRTY:-0}" = "1" ]; then
+  BUILD_SRC="$SERVICE"
+  echo "   ⚠ ALLOW_DIRTY=1：按工作区构建（镜像将包含未提交改动）"
+else
+  # 临时目录放在部署仓自己的 state 目录下：/tmp 上的 rm -rf 会被本机的 trash 包装拦截，
+  # 导致发布成功后脚本仍以非 0 退出（实测 exit 64）。清理失败也一律忽略。
+  BUILD_SRC="$(mktemp -d "$STATE_DIR/build.XXXXXX")"
+  trap 'rm -rf "$BUILD_SRC" >/dev/null 2>&1 || true' EXIT
+  git archive HEAD | tar -x -C "$BUILD_SRC"
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "   工作区有未提交改动 → 已忽略，按干净 HEAD 构建"
+  fi
+fi
+cd "$BUILD_SRC"
 # 版本注入的唯一来源是 manage-service/Makefile：脚本只传变量、不重复写 -ldflags，
 # 这样「手工 make build」和「发布脚本」产物口径完全一致，谁都不会漏注入。
 GOTOOLCHAIN=local make build-linux-arm64 \
