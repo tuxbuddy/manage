@@ -34,6 +34,9 @@
 > 修复 `997e835`：拆出 `triggerSync(ctx, operator, id, trigger)`，`TriggerSync` 固定 manual、
 > 调度循环显式传 schedule；`failedRemoteTask`（异步兜底失败任务）同时补 `started_at` 与 manual。
 > 新增 `TestTaskTriggerSourceReflectsCaller` 覆盖手动检查/手动同步/调度同步/重试/列表回填五条路径。
+> 另加 `gen/http/handler/repository/task_view_test.go`（`TestToTaskPBMapsConsoleFields`）把
+> `toTaskPB` 的字段映射钉住——这些扩展字段是手工加在 hz 生成文件里的，重跑 `hz` 会冲掉；
+> 有了这个测试，字段被吞掉时会编译失败而不是线上悄悄少列。
 >
 > **43 实测（镜像 `997e835`，前端 `283dceb`）**
 >
@@ -45,7 +48,10 @@
 > - 任务总览页：表头「创建时间 / 开始时间 / 结束时间 / 触发方式 / 执行节点 / 失败摘要 / 耗时」齐全，
 >   行内 手动 / 定时 分别正确，开始=结束=创建时间（`no enabled sources` 秒结）。
 > - 清理：测试仓库 `ab-repo-113021`（5 条任务）与测试环境 `ab-check-113016` 已删除；
->   业务基线回到 1 环境（k3s43）/ 5 主机 / 0 仓库。
+>   顺手删掉昨日 t6 遗留的两台假 agent 主机（157/158）；业务基线为 1 项目 / 1 环境（k3s43）/
+>   **3 台真实主机**（10.60.226.43–45，均 online）/ 0 仓库 / 1 用户 admin。
+>   注：第 7 轮记的「22 主机」含当时未清的历史测试夹具（t1-/t6-/t9-/t11- 前缀的假 agent），
+>   后续轮次清掉后归零；三台真实节点始终在线，业务数据无损。
 > - 回归：t1–t8 共 **486 项全绿**（62+70+51+67+78+87+26+45，0 失败）。
 >
 > **仍未对齐（明确不做，避免假字段）**
