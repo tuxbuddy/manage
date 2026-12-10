@@ -1,0 +1,74 @@
+# 架构总览
+
+```
+                 ┌─────────────────────────────┐
+   浏览器 ──────► │ manage-frontend (Nginx :80)  │──静态资源
+                 │  /api → service  /repo → service
+                 └──────────┬──────────────────┘
+                            ▼
+                 ┌─────────────────────────────┐
+                 │ manage-service (:18080)      │
+                 │  /api/v1 控制台 REST         │
+                 │  /repo/* 公开镜像源          │
+                 │  可选监听器（见端口表）        │
+                 └───┬──────────┬──────────────┘
+                     ▼          ▼
+              SQLite/MySQL   ClickHouse（可选，指标）
+                     ▲          ▲
+        注册/心跳/任务 │          │ 指标上报
+                 ┌─────────────────────────────┐
+   受管节点 ────► │ manage-agent (ocm-agent)     │
+                 │  插件：sysinfo/os-monitor/…  │
+                 └─────────────────────────────┘
+                     │ 仓库分发（pull 模型）
+                     ▼
+                 repository-node 工作进程（可选，远程发布节点）
+```
+
+## 组件
+
+| 组件 | 仓库 | 说明 |
+| --- | --- | --- |
+| manage-service | tuxbuddy/manage-service | 控制面单二进制。项目/用户/实例/软件仓库/运维任务/指标/审计；内置 RPM/DEB 私有仓库（同步、发布、GPG 签名、版本保留与 GC）；旧 tRPC 与旧 TCP 兼容层内置 |
+| manage-agent | tuxbuddy/manage-agent | 受管节点 Agent，二进制名保留 `ocm-agent`（路径 `/opt/ocm-agent`、单元 `ocm-agent.service` 与旧版一致，便于原地升级）。插件框架 + 指标采集 + 运维任务执行 + 仓库配置下发 |
+| manage-frontend | tuxbuddy/manage-frontend | Vue 3 + TDesign。新控制台在 `/manage/*`；旧系统 页面路由已全部重定向到新控制台 |
+| repository-node | manage-service 仓库内 `cmd/repository-node` | 远程发布节点工作进程：向服务注册（一次性 enrollment token 换 node-token），轮询认领同步/发布/分发任务并回执；也可 `-listen` 起被动 HTTP 服务模式 |
+
+## 端口
+
+| 端口 | 组件 | 开关 | 说明 |
+| --- | --- | --- | --- |
+| 18080 | manage-service | 总是 | 控制台 REST API + 公开镜像源 `/repo/<id>/current\|revisions/...`（无 JWT） |
+| 80 | frontend (Nginx) | 总是 | 控制台静态资源，反代 `/api`、`/repo` |
+| 自定（如 18081） | service agent HTTP 监听 | `AGENT_HTTP_LISTEN_ADDR` | 专用 Agent 直连入口，建议配 mTLS（`AGENT_TLS_*`） |
+| 自定（如 8989） | 旧 TCP 帧网关 | `AGENT_TCP_LISTEN_ADDR` | 仅当存在未升级的存量 ocm-agent 时开启 |
+| 自定（如 8990） | 旧 tRPC 二进制协议 | `LEGACY_TRPC_LISTEN_ADDR` | 外部系统仍以 tRPC 调用时开启 |
+| 19090 | repository-node 被动模式 | `-listen` | 远程发布节点的 HTTP 服务（node-token 鉴权） |
+| 3306 / 8123 | MySQL / ClickHouse | profile | 可选依赖，默认不启用 |
+
+## 认证模型
+
+- **控制台用户**：JWT（HS256，`AUTH_JWT_SECRET`；TTL `auth.token_ttl_hours`）。超管全局可见；项目角色 `admin`/`member`。首次启动由 `ADMIN_INITIAL_PASSWORD` 创建 `admin`。
+- **Agent**：注册需共享令牌 `AGENT_REGISTER_TOKEN`（`X-Agent-Token` 头），或超管预签发的一次性注册令牌；注册成功后发放 **per-agent token**（仅返回一次），后续请求同头携带。mTLS 双向可选：`AGENT_TLS_*`（服务端证书）+ `AGENT_CLIENT_CA_FILE`（校验客户端证书 CN=agent_id）；服务端还可签发客户端证书给 Agent。
+- **repository-node**：一次性 enrollment token 换 `node_id`/`node_token`，落盘 `<root>/repository-node-state.json`；所有回传请求带 node-token。
+- **release 模式硬校验**：`SERVER_MODE=release` 时拒绝开发默认 JWT 密钥、`admin123`、空注册令牌、无 TLS 的 Agent 监听器。
+
+## 数据流
+
+1. Agent 注册 → 每 60s 心跳 → 拉取任务（命令、运维动作 `ops_tasks`：upgrade/config_push/config_fetch/restart/run_artifact/package_install/plugin_action）→ 回执（exit code、输出截断）。
+2. 指标：Agent 从 `/proc` 采集 CPU/内存/磁盘/网络（或 os-monitor 插件、旧 TCP 小包/大包协议）→ 服务端写关系库或 ClickHouse → 控制台查询/聚合。
+3. 软件仓库：上游同步（RPM repomd/primary、DEB Release/Packages，gzip/xz/zstd）→ sha256 校验落盘 → 发布（生成 repodata/Dists 元数据 + Go 原生 OpenPGP 签名）→ 原子切换 `current`，历史进 `revisions/<key>/`，按 `revision_keep` GC → Agent 侧生成 yum/apt 源配置（`repo_gpgcheck=1` / `signed-by`）。
+4. 远程发布：控制面入队 `repository_node_tasks` → 节点认领（10 分钟租约，超时重排）→ 拉取文件清单（sha256 校验）→ commit 回执应用结果。
+
+## 磁盘布局（service 数据卷 /data）
+
+```
+/data/app.db              SQLite（DB_DRIVER=sqlite 时）
+/data/artifacts/          物料 CAS（sha256 内容寻址）
+/data/publish/repos/<id>/packages/   包载荷
+/data/publish/repos/<id>/meta/       原始元数据
+/data/publish/repos/<id>/current/    当前发布（原子切换）
+/data/publish/repos/<id>/revisions/<key>/  历史版本（硬链接复用）
+/data/publish/repos/<id>/keys/       GPG 公钥
+/data/ai-attachments/   AI 附件（24h TTL 清理）
+```

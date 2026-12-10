@@ -1,0 +1,19 @@
+[Unit]
+Description=manage-agent (ocm-agent)
+Documentation=https://github.com/tuxbuddy/manage-agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/ocm-agent/ocm-agent -config /opt/ocm-agent/config.yaml
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+# 二进制名与路径保持 /opt/ocm-agent，兼容旧版安装/升级脚本。
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

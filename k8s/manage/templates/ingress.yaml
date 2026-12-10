@@ -1,0 +1,37 @@
+{{- if .Values.ingress.enabled -}}
+# 控制台入口：全部流量走 frontend（其 nginx 反代 /api、/repo 到 manage-service）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "manage.fullname" . }}
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+  annotations:
+    # 物料/软件包分片上传单包上限 2 GiB
+    nginx.ingress.kubernetes.io/proxy-body-size: 2200m
+    # 同步/发布等长请求与 AI SSE 流式响应
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    # AI 为 SSE 流式响应，关闭缓冲
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    {{- range $key, $value := .Values.ingress.annotations }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{ if .Values.ingress.host }}host: {{ .Values.ingress.host | quote }}{{ end }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "manage.fullname" . }}-frontend
+                port:
+                  number: 80
+{{- end -}}

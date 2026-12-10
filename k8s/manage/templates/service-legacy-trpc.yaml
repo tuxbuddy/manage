@@ -1,0 +1,24 @@
+{{- if .Values.service.legacyTrpc.enabled -}}
+# 旧 tRPC 二进制协议入口（NodePort/LoadBalancer 暴露）
+{{- $port := last (splitList ":" .Values.service.legacyTrpc.listenAddr) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "manage.fullname" . }}-legacy-trpc
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+    app.kubernetes.io/component: service
+spec:
+  type: {{ .Values.service.legacyTrpc.serviceType }}
+  selector:
+    app.kubernetes.io/name: {{ include "manage.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: service
+  ports:
+    - name: legacy-trpc
+      port: {{ $port }}
+      targetPort: legacy-trpc
+      {{- if and (eq .Values.service.legacyTrpc.serviceType "NodePort") (gt (int .Values.service.legacyTrpc.nodePort) 0) }}
+      nodePort: {{ .Values.service.legacyTrpc.nodePort }}
+      {{- end }}
+{{- end -}}

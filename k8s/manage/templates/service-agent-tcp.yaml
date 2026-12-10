@@ -1,0 +1,24 @@
+{{- if .Values.service.agentTcp.enabled -}}
+# 旧版 agent TCP 帧网关（原始 TCP，非 HTTP；NodePort/LoadBalancer 暴露）
+{{- $port := last (splitList ":" .Values.service.agentTcp.listenAddr) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "manage.fullname" . }}-agent-tcp
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+    app.kubernetes.io/component: service
+spec:
+  type: {{ .Values.service.agentTcp.serviceType }}
+  selector:
+    app.kubernetes.io/name: {{ include "manage.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: service
+  ports:
+    - name: agent-tcp
+      port: {{ $port }}
+      targetPort: agent-tcp
+      {{- if and (eq .Values.service.agentTcp.serviceType "NodePort") (gt (int .Values.service.agentTcp.nodePort) 0) }}
+      nodePort: {{ .Values.service.agentTcp.nodePort }}
+      {{- end }}
+{{- end -}}

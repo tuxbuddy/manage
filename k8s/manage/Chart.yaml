@@ -1,0 +1,10 @@
+apiVersion: v2
+name: manage
+description: TuxBuddy manage 套件（控制面 + 控制台，可选 MySQL / ClickHouse）
+type: application
+version: 0.3.0
+appVersion: "latest"
+home: https://github.com/tuxbuddy/manage
+sources:
+  - https://github.com/tuxbuddy/manage-service
+  - https://github.com/tuxbuddy/manage-frontend

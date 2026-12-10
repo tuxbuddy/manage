@@ -1,0 +1,898 @@
+# 43 环境（k3s43）部署套件与深测记录
+
+> 本文件由原部署套件 README 迁出，保留 43 环境的构建、发布、深测与修复历史。
+
+# manage 套件在 43 集群（k3s43）的部署套件
+
+上游仓库：`tuxbuddy/manage`（部署与文档）、`tuxbuddy/manage-service`（控制面 Go 服务）、
+`tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
+`tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
+
+> **2026-12-09 23:20 深测（插件快照写回健壮性，9 项）**：新增 `.deeptest/t12_snapshot_robust.py`，
+> 用假 agent 回传「重复名 / 空名 / 超列宽 / 脏字段 / 300 条」快照，验证 `persistPluginSnapshot`。
+> 修复前 4 项失败，修复后 **9/9** 通过，t11 回归仍 44/44。
+>
+> | 问题 | 修复前 | 改动 |
+> | --- | --- | --- |
+> | 快照重复名 | 同名条目全部入库（dup/dup/other → 3 行），前端 row-key 是 `agent_id-name`，重复 key 会让行状态串位 | 同名只保留最后一条（后出现的视为最新状态） |
+> | 空名 / 纯空白名 | 入库后列表出现一行空白，既不能看也不能操作 | 直接丢弃 |
+> | 字段超列宽 | `name` 200>128、`description` 400>255、`version/cron` 200>64、`last_message` 800>512 原样入库；SQLite 不校验，MySQL 会让整条快照事务失败并被静默丢弃（控制台一直显示旧清单） | 按**字符**截断到列宽，pid 负值归零 |
+> | 全非法快照 | 会把清单清空 | 有内容但全部被清洗时保留原清单 |
+>
+> 单测 `internal/app/ops/snapshot_test.go`（`normalizePluginSnapshot` / `truncateRunes`）。
+> 43 实测：回传 dup(v1)/dup(v2)/空名/空白名/200 字名/正常名 → 接口 3 行（dup 折叠为 2.0.0、空名丢弃、长名 128 字），
+> 页面 3 行无空白行、统计 3/1/2/0、控制台无重复 key 警告；测试数据按 id 删净（插件 0 条）。
+>
+> 提交 `d18bb8d`（已 push origin/main）。本轮镜像从 `git archive HEAD` 的干净树构建——工作区里另有并行会话
+> 未提交的 `internal/app/instance/service.go`（`operatorDisplayName` 未定义，导致该包暂时编译不过），与本轮无关。
+
+> **2026-12-09 21:10 深测（插件管理域，44 项）**：新增 `.deeptest/t11_plugins_deep.py`，用假 agent 走
+> 「控制面下发 plugin_action → agent 领取 → 回传快照 → 控制台读回」整链路，并对照 `manage-agent/internal/httpreport/ops_exec.go`
+> 的 agent 契约逐条核对控制面校验。接口 **44/44** 通过。
+>
+> **一、缺陷与修复（3 个接口 + 2 个页面）**
+>
+> | 位置 | 问题 | 改动 |
+> | --- | --- | --- |
+> | `parity/instance.go` | 插件名不校验：`install`/`uninstall` 传 `我的插件`、`../evil`、200 字符都能下发 200，任务到节点才失败 | 按 agent 同一正则 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 前置校验；所有动作限制名称 ≤128（与 `instance_plugins.name` 列宽一致） |
+> | `parity/instance.go` | 插件 YAML 不校验：`a: [1`、YAML 列表都能下发，agent 写 `name/exec_path` 时才失败 | 必须是 mapping、≤64KB，非法直接 400；校验顺序调整为「名称 → config → 物料」，不再被物料 404 掩盖 |
+> | `parity/instance.go` | `filename` 原样进 payload：`../escape.sh` 出现在任务参数里（agent 才做 basename） | 控制面归一为 basename，空/`.`/`..` 回落 `<plugin>.bin` |
+> | `Plugins.vue` | 运行/卸载确认框在下发后不关，`waitForTask` 最长轮询 40s，期间整页被模态挡住 | 下发成功后立即 `dialog.hide()`，轮询在后台继续 |
+> | `Plugins.vue` | 「插件条目」统计用 `rows.length`，其余三卡用筛选结果，筛选后 4 条数据配 1 行表格 | 统一用 `filtered.length`；安装前按后端规则预校验插件名；插件类错误按码表中文化 |
+>
+> 单测 `parity/plugin_action_test.go`（插件名规则、YAML 校验、文件名归一）；`go test ./internal/...` 全绿。
+>
+> **二、43 实测（浏览器 + 假 agent）**：造 4 个插件（running / idle / failed / disabled），统计 4/1/3/1；
+> 状态筛选「失败」→ 表格 1 行且「插件条目」同步为 1；关键字命中与空态文案正常；安装填非法名 → 前端拦截、
+> 无请求；合法名 → 200 +「已下发安装任务 #220」+ 弹窗立即消失；假 agent 回传快照后行状态刷新为「run ok」；
+> 卸载确认 → 409/200 正确、回传后行消失；控制台无报错。测试数据按 id 删净（插件 0 条、t11 agent 0 个）。
+>
+> **三、提交与部署**：`manage-service` 3cc9ab9、`manage-frontend` e3039ec，均已 push 到 origin/main
+> （该提交一度被并行会话的 `reset --hard` 从本地分支抹掉，已从悬空对象恢复并 push 固化）。
+> 镜像按该提交 arm64 重建、导入三节点并 rollout restart；当前线上 Pod 为同源重建。
+
+> **2026-12-09 20:20 修复（组织架构：业务层级 / 部门新增链路，12 项）**：上一轮只修了「部门改名空白」与
+> 「删父留孤儿」，这轮按源码逐条核对 `POST /projects/:id/business-hierarchies` 与 `POST /departments`，
+> 把新增链路上的 6 个接口问题、6 个页面问题一起修掉。验收脚本 `.deeptest/t10_org_fix_verify.py`（22 项）全通过。
+>
+> **一、接口层（`manage-service`）**
+>
+> | 问题 | 修复前实测 | 改动 |
+> | --- | --- | --- |
+> | 名称不裁剪 | 传 `"  名称  "` 原样入库；更新接口反而会裁剪 | 新增与更新统一 `strings.TrimSpace`，负责人同样裁剪 |
+> | `parent_id` 不校验 | 传 `99999999` 返回 200，库里多出挂不上父节点的孤儿 | `parent_id` 必须存在；业务层级还要求与子节点同项目 |
+> | 层级由客户端决定 | 前端不传 level 就是 1，挂到二级节点下的子节点仍是 1 级 | 层级改为「父层级 + 1」推导，根节点固定 1 |
+> | 同级重名 | 同名可无限重复 | 同项目同父（业务层级）/ 同父（部门）下重名 409，更新时排除自身 |
+> | 自引用与成环 | `parent_id` 指向自身或子孙都成功，之后取树会成环 | 拒绝自引用；更新时沿祖先链检测成环 |
+> | 删父节点留孤儿（业务层级） | 上一轮只保护了部门树，业务层级删父仍 200 | 与部门一致：有子节点返回 409 |
+>
+> 新增集成测试 `internal/app/integration/org_tree_test.go`（5 个用例：名称裁剪、父节点校验、同级重名、
+> 删父保护、更新成环），`go test ./internal/...` 全绿。
+>
+> **二、页面层（`src/pages/manage/Organization.vue`）**
+>
+> | 问题 | 改动 |
+> | --- | --- |
+> | 新增成功无任何提示 | 新增/删除成功弹 toast；空名称弹「请输入…」，不再静默 `return` |
+> | 看不到父子关系、也建不出层级 | 两处工具条各加「上级」下拉（按层级缩进），层级由后端推导；名称列按层级缩进 |
+> | 错误提示是英文原文 | 按码表把重名、父节点不存在、有子节点不能删等翻成中文，未收录的原样透出 |
+> | 删除一步生效 | 加 `t-popconfirm` 二次确认（TDesign 确认按钮文案是「确定」） |
+> | 业务层级名称不省略 | 名称列启用 `ellipsis`：42 字名称 clientWidth 200 / scrollWidth 600，行高 41px 不换行 |
+> | 业务层级输入框回车无效 | `名称`/`负责人` 补 `@enter`，与部门输入框一致 |
+>
+> **三、43 环境实测（浏览器真实操作）**：新增一级 → `业务1` 行 + 「新增成功」；选上级后新增 → `业务2`、
+> 名称缩进 14px；同名再建 → 409 +「同一上级下已存在同名业务层级」；空名点新增 → 无请求 +「请输入业务层级名称」；
+> 删除有子节点的父节点 → 确认框「删除后不可恢复…」→ 409 +「该业务层级下还有子层级，请先删除子层级」，行仍在；
+> 先删子再删父 → 两条「删除成功」；部门同套行为一致。控制台无报错、无 5xx，测试数据按 id 删净
+> （部门 0 条 / 业务层级 0 条）。
+>
+> **四、提交与部署**：`manage-service` 改动（`internal/app/org/service.go`、`dao/organization.go`、
+> `org_tree_test.go`）与同批其他改动一起落在 `a6e20a1`，gofmt 收尾在 `069ae55`；前端在 `368637f`。
+> 镜像按本轮源码 arm64 重建并 `import-images.sh` 导入三节点，`rollout restart` 后 Pod 全 Running；
+> 当前线上 Pod 是同一批源码之后的重建镜像，t10 在该镜像上复跑仍 22/22。
+
+> **2026-12-09 21:00 修复「失败看不出原因」**：控制台反馈「很多报错、各种失败、详情不详细」。
+> 排查结论是**功能没坏、展示没解释**：运维任务列表 13 条里 10 条红着「失败」，只有「失败」
+> 二字；详情里 target 状态还是英文 `failed`、消息被截断成 `restart is disabled by …`；
+> 命令执行记录的收割文案是英文。更麻烦的是「节点没开开关、任务根本没被领取」与「真执行失败」
+> 在列表里长得完全一样。
+>
+> **一、改动**
+>
+> | 层 | 改动 |
+> | --- | --- |
+> | 后端 `b381e1c` | ops View 增加 `reason`（任务级失败原因）：列表按页一次 IN 查询取每个任务第一个非成功 target（新增 `dao.FailureTargets`，避免 N+1），详情从 targets 推导；节点没给消息时按状态兜底一句 |
+> | 后端 `9205718` | 兜底要用到 target 的 status：`FailureMessages` → `FailureTargets` 返回整行，修掉「节点回空消息时原因列空白」 |
+> | 后端 `b381e1c` | 命令执行记录两条收割文案中文化：等待超时 / 执行超时 |
+> | 前端 `bda03b9` | `utils/ops-labels.ts` 新增 `statusLabel`（含 sent/timeout/canceled）与 `failureReason`：把 `X is disabled by control_plane.Y` 翻成「X 被节点开关禁用（control_plane.Y=false）」，缺参数类原因给出可操作提示，未知原因原样保留；运维列表加「原因」列、详情原因置顶为 alert、target 状态与消息中文化；执行记录加「原因」列；`command-action.ts` 的「没人领取」判定同时认中英文文案（否则改中文会让新记录退化成「执行超时」） |
+>
+> **二、43 环境实测**
+>
+> - 列表：`#218` 显示「重启被节点开关禁用（control_plane.allow_restart=false）」；
+>   `#208/#207` 显示「agent 未在超时内领取任务（可能离线，或未开启 control_plane.enable_ops）」；
+>   `#202/#203`（节点回空消息）由「失败但原因空白」变为「节点未在超时内领取任务（可能离线或未开启相关开关）」
+> - 详情：原因以红色 alert 置顶，target 状态显示中文「失败」，消息列也是中文（悬停看全文）
+> - 执行记录：新增「原因」列，成功记录显示 `-`；未执行/超时记录显示「节点未领取（未开启 execute_commands 或节点离线）」
+> - 列宽：原因列不设固定宽度吃掉剩余空间，修掉「摘要被压成插件操…、操作列被顶出屏幕」
+>
+> **三、验证**：`go test ./internal/...` 全绿（新增 `TestOpsTaskListExposesFailureReason`：
+> 有消息用消息、空消息用兜底）；前端 operations vitest **98/98**；
+> `/version` → `9205718`，6 个 Pod 全 Running。
+>
+> **四、注意**：本轮改中文的是「未来新写入」的收割文案，历史记录仍是英文原文，
+> 由前端 `failureReason` 映射成中文展示，两种口径都能读。
+
+> **2026-12-09 17:30 深测（插件管理域 + 组织架构域 + 审计日志域）**：新增
+> `.deeptest/t8_plugins_org_audit.py`（**45 项**）。插件走「控制面下发 plugin_action →
+> 假 agent 领取 → 回传插件快照 → 控制台读回」完整链路（假 agent 只做 HTTP 协议层交互，用完即删）；
+> 组织覆盖部门树、业务层级、项目档案；审计覆盖权限、分页归一、过滤与浏览事件落库。
+>
+> **一、缺陷与修复（2 个，同一提交 `67a382e`）**
+>
+> | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- |
+> | **部门改名可以改成空白**：`PATCH /departments/:id` 把请求里的 name 直接写库，传 `"  "` 返回 200，部门名变成空白，组织树里出现看不见名字的节点；首尾空白也不裁 | name 先 `TrimSpace`，为空返回 400 `name is required` | 修复前 t8 B5/B6 失败（`name: "  "` 被接受、改名后仍带首尾空白），修复后通过 |
+> | **删父部门留下孤儿**：`DELETE /departments/:id` 对「有子部门的父节点」直接成功，子部门留在库里、`parent_id` 指向已删除的父节点——既不在根下也挂不到父节点 | 先 `CountChildDepartments`，有子部门返回 409 `department still has child departments; delete them first`（控制台已有错误提示位，会以 toast 展示）；dao 新增该方法 | 修复前 t8 B7/B8 失败（删父 200、实测出现 `orphans=[(38, 't8子-…', 37)]`），修复后 409 且部门树无孤儿 |
+>
+> 两个修复都补了集成测试（`TestUpdateDepartmentRejectsBlankName` /
+> `TestDeleteDepartmentRejectsParentWithChildren`），修复前分别报
+> `blank name was accepted` / `deleted a department that still has children`。
+>
+> **二、本轮覆盖到、未发现缺陷的部分**：节点插件列表与项目插件聚合；插件动作白名单
+> （非法动作 400、`list` 可不带 plugin、其余动作缺 plugin 400、`install` 缺 artifact_id 400）；
+> **插件快照回写链路**——回传 `{"plugins":[…]}` 后 `GET /agents/:id/plugins` 能读到 2 个插件，
+> 含被禁用（`enabled=false`）的那个，任务聚合成 success；未归入项目的节点不能下发（400）。
+> 部门/业务层级 CRUD 与空名校验、项目档案读写、非超管建部门 403；审计分页归一
+> （`page_size=500` 回显 200）、非法分页回落 1/20、非法 user_id 400、浏览事件落库并可被
+> 关键字命中（口径为 用户/路径/详情，与控制台提示一致）、普通用户读审计 403。
+>
+> **三、部署与回归**：manage-service 以 `67a382e` 交叉编译，`/version` → `67a382e`，
+> 6 个 Pod 全 Running、0 重启。回归 t1–t8 见下方合计；假 agent、测试部门、测试用户均已按 id 删除，
+> 本轮运维任务已清理。
+
+> **2026-12-09 15:50 新增能力（历史归档清理）**：命令执行记录与运维任务此前没有任何删除入口，
+> 深测与日常使用产生的记录只能无限累积（43 环境实测已积到 **55 条 command_actions /
+> 118 条 ops_tasks**，运维任务还连带 `ops_task_targets`）。本轮补上归档清理能力，
+> 并把「在途记录不可删」作为硬约束。
+>
+> **一、接口（均需项目管理员或超级管理员）**
+>
+> ```
+> POST /api/v1/projects/:project_id/command-actions/cleanup
+> POST /api/v1/projects/:project_id/ops-tasks/cleanup
+> body: { "before"?: <unix 秒>, "statuses"?: ["success", ...], "dry_run"?: bool }
+> resp: { "matched": n, "deleted": n, "dry_run": bool, "statuses": [...] }
+> ```
+>
+> | 约束 | 说明 |
+> | --- | --- |
+> | 只删终态 | 命令：`success/failed/timeout`；运维：`success/partial_success/failed/canceled`。`pending/running` 一律保留——那是在途状态，删掉会让 agent 的回传落空 |
+> | 非终态直接拒 | `statuses` 里传 `pending`/`running` 返回 400，而不是静默忽略 |
+> | dry_run 默认 true | 破坏性操作默认只统计：先看 `matched`，显式传 `dry_run: false` 才真删 |
+> | before 可选 | 只清理该时间之前的记录，便于做「保留最近 N 天」的归档策略 |
+> | 级联 | 运维任务在事务内先删 target 再删 task，按 500 条分批取 id，不留孤儿、不撑爆 IN |
+> | 幂等 | 空命中返回 0，重复调用不报错 |
+>
+> 提交：`eee9402`（manage-service，含 3 个集成测试）、`5a52c18`（manage-frontend，
+> 「命令助手 → 执行记录」与「运维任务」工具条各加「清理历史」，先 dry-run 出数再弹确认框）。
+>
+> **二、实测**
+>
+> 新增 `.deeptest/t7_cleanup.py`（**26 项**）——全部在**临时项目**里做，不触碰 43 既有历史：
+> 建临时项目 → 造 3 条终态 + 1 条在途执行记录、1 条终态 + 1 条在途运维任务 →
+> dry-run 只统计不删除（`matched=3 deleted=0`）→ `statuses:["pending"]` 400 →
+> `before` 过滤命中 0 → 真删只删终态（`deleted=3`）→ 在途记录仍可查 →
+> 二次清理命中 0 → 列表只剩在途 → 运维侧同套断言（含已删任务 404、在途任务 target 保留）→
+> 非成员与普通成员清理均 403 → 清理完删自建命令再删临时项目（项目删除对自定义命令有 409 保护）。
+> **26/26 通过**。
+>
+> 控制台实测（未点确认，只看 dry-run 计数）：执行记录「将永久删除 **50** 条终态记录」
+> （总 55 条，5 条在途被排除），运维任务「将永久删除 **116** 条终态任务」（总 118 条，2 条在途）。
+> 口径正确。
+>
+> 回归：t1 62 + t2 70 + t3 51 + t4 67 + t5 78 + t6 87 + t7 26 = **441 项全通过**；
+> `go test ./internal/...` 全绿；前端 operations vitest 80/80、`typecheck:manage` 通过。
+> `/version` → `eee9402`。
+>
+> **三、已在 43 执行清理（获使用方确认后）**：清理前 `command_actions` 63 条（终态 58）、
+> `ops_tasks` 125 条（终态 120）。执行 `POST .../cleanup {"dry_run": false}` 后
+> 删除 **58 条执行记录 + 120 条运维任务**，剩余 5 + 5 条全是 `pending` 在途记录（按设计保留）。
+> 清理后再次 dry-run 命中 **0 / 0**；业务数据完好：1 项目（43集群）/ 22 主机 / 1 用户 admin /
+> 自定义命令 0 条。
+>
+> **四、清理暴露并修掉的缺陷**：清理后盯着剩下的 5 条在途任务才发现——任务 #131（14:43 创建）
+> 与 #136（14:51 创建）到 15:52 仍是 `pending`，而它们的 target 早就全是 `timeout`。
+> 根因：`ReapLeased`（已下发但超时未回传）只返回影响行数、不返回任务 id，没有任何代码刷新
+> 任务聚合状态；`ReapUnclaimed`（从未领取）此时也找不到 pending target。于是「已下发 →
+> 租约超时」这条路径上的任务永久停在「等待执行」，而清理接口只删终态，这类任务既不动也删不掉。
+>
+> 修复 `fcd13c1`：dao 新增 `ListUnconvergedTasks`（target 已全终态、任务仍 pending/running），
+> reap 抽出 `reapTargets` 把两类收割返回的任务 id 与兜底扫描结果合并去重后统一 `refreshTask`；
+> 新增 `ReapNow` 绕过节流供测试使用。兜底扫描同时能自愈存量脏数据。
+> 实测：新增 2 个集成测试（租约超时后必须收敛为 failed 且写 finished_at；target 已 timeout、
+> 任务仍 pending 的存量形态被纠正），修复前分别报 `task stayed "pending" with all targets terminal`
+> 与 `stuck task was not healed`，修复后通过。
+> 部署后 40 秒内 5 条全部收敛为 failed（含卡了一小时的 #131/#136），随后被清理。
+
+> **2026-12-09 15:00 深测（命令执行域 + 运维任务域）**：新增 `.deeptest/t6_command_ops.py`
+> （**87 项断言**），用一次性注册令牌造两个假 agent（用完即删），把「模板 → 渲染 → 下发 →
+> agent 租约 → 回传 → 记录查询」与「运维任务扇出 → 领取 → 回传 → 状态收敛 → 取消 / 重试」
+> 整条链路走通，并覆盖权限边界与参数边界。**不打开宿主机执行权限**：假 agent 只做 HTTP
+> 协议层交互（`GET /agents/:id/command-tasks`、`POST .../result`），不执行任何命令。
+>
+> **一、缺陷与修复（4 个）**
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `8f4d1db`（manage-service） | **PATCH 命令不支持部分更新**：`type/domain/params` 省略会沿用原值，`title/content` 省略却直接 400「title is required / command content is required」——同一接口两套语义，「只改描述」「只改超时」根本做不了 | Update 里 title/content 为空时沿用库中原值再走统一校验；注释写明 detail 仍是整体替换（IDL 字段非 optional，请求层无法区分「没传」与「传了空串」，要支持需先把 IDL 改成 proto3 optional） | 新增 `TestUpdateAcceptsPartialPatch`：修复前 `partial update: biz_code:1001 http_code:400 title is required` **失败**，修复后通过；43 上 `PATCH {"timeout_sec":45}` → 200 且 title/content 不变 |
+> | `f949e9d`（manage-service） | **运维任务 payload 不校验形状**：只校验 `json.Valid`，`"string"` / `123` / `true` / `[]` / `null` 都能建任务成功；而所有动作在 agent 侧都按对象取字段，必然解析失败——等于把注定失败的任务推到节点上 | 新增 `isJSONObject`，payload 必须是 JSON 对象（允许前后空白），否则 400 | 新增 `TestOpsTaskRejectsNonObjectPayload`（5 种非对象 + 3 种对象）：修复前 `payload "just-a-string" was accepted` **失败**，修复后通过 |
+> | `4c0ce0e`（manage-frontend） | **运维列表动作列被操作链接顶掉**：表格用 `<template #action>` 渲染「详情/取消/重试」，而「动作」列 colKey 也是 `action`——TDesign 插槽按 colKey 匹配且优先于字段，结果动作列显示一堆链接、真实动作名一列都不显示，「操作」列（`action_op`，无对应插槽）恒空白。同时动作与摘要都是未翻译的机器值（`restart`、`restart to 2 agents`） | 插槽改名 `#action_op` 与操作列对齐；动作列改渲染 `actionLabel()`、摘要列改渲染 `summaryLabel()`（新增 `utils/ops-labels.ts`，8 种动作中文名）；详情抽屉同步本地化 | 列表由「动作列=详情|重试、操作列空白」变为动作「重启（restart）」「插件操作（plugin_action）」「配置回取（config_fetch）」、摘要「重启 → 2 台主机」、操作「详情 | 取消 / 重试」按状态出现；历史任务 #110~#137 同样生效。新增 9 项单测，operations vitest **80/80** |
+>
+> **二、本轮深测覆盖到、未发现缺陷的部分**（都实际跑过）：内置命令 11 条与命令类型；命令 CRUD
+> 与重名 409、占位符必须已定义、参数名/list 选项/default 校验、timeout 上限与缺省回落到 120；
+> 内置命令只读（改/删 403）；预览渲染 shell 单引号转义（`a b; rm -rf /` 被安全转义）；
+> 多节点下发共享 batch、重复节点去重、空/不存在节点 400/404、跨项目 404；
+> agent 租约幂等（二次拉取不重复下发）、exit_code≠0 自动转 failed、重复回传不覆盖终态、
+> **他节点不能改写他人执行记录**、非法状态 400、超大输出截断并标记（262166 字节，末尾
+> `...[output truncated]`）、执行超时 `timeout_sec=1 + 60s grace` 被收割为 timeout；
+> 运维任务扇出/领取/回传/状态收敛（success / partial_success / failed）、取消幂等、失败目标重试生成新任务、
+> 全成功任务不再可重试、按 action 过滤；权限：非成员建命令/下发/读记录/建运维任务全部拒绝、
+> 用户令牌不能冒充 agent 领任务、成员可建命令但不能改他人命令、取消运维任务需项目管理员。
+>
+> | `51add27`（manage-frontend） | **后端 8 种运维动作里 2 种在控制台不可达**：新建任务下拉只列了 6 种，缺 `file_pull` 与 `plugin_action`，而控制台没有别的入口能创建这两类任务（插件管理页不建 ops 任务）——「从节点拉文件」「插件操作」只能绕到 API 才能下发 | 下拉补齐两个动作，载荷示例补上 `{"local_path":...}` 与 `{"plugin":..,"action":..}`（后者还依赖 `control_plane.allow_plugin_management`，页面既有提示已说明同类前置开关） | 43 环境下拉由 6 项变 **8 项**，载荷占位符含两者；operations vitest **80/80** |
+>
+> **三、部署与回归**：manage-service 以 `f949e9d` 交叉编译（`/version` → `f949e9d`）、
+> 与前端镜像一并逐节点离线导入后滚动重启，6 个 Pod 全 Running、0 重启。
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 **78/78**、t6 **87/87**（共 **415 项**）。
+> manage-service `go test ./internal/...` 全绿；前端 operations vitest **80/80**、`typecheck:manage` 通过。
+>
+> **四、已知边界**：`command_actions` 与 `ops_tasks` 都没有删除/归档接口，深测产生的执行记录
+> 与运维任务会留在库里（命令模板、假 agent、测试用户均已按 id 删除，自定义命令残量为 0）。
+> 实测库内现有 **55 条 command_actions / 118 条 ops_tasks**，全部是历轮深测残留
+> （状态多为 failed / canceled / 等待执行），不影响业务；需要清理的话建议后续补一个按时间或
+> 批次归档/清理的接口，而不是直接改库。
+
+> **2026-12-09 13:40 深测（AI 助手域 + 监控指标域）**：新增 `.deeptest/t5_ai_metrics.py`
+> （**78 项断言**），覆盖 agent 接入链路（一次性注册令牌 → 注册 → 心跳 → 指标/插件数据上报 →
+> 鉴权边界）、监控指标查询域（原始样本 / 聚合 / 标签 / 元数据 / 越权 / 参数边界）、
+> `/api/v1/ai/*` 与 `/api/v2/ai/*` 契约层。本轮实测出 3 个真缺陷（1 后端 + 2 前端展示层）
+> 与 1 个测试自身构建缺陷，均已修复、部署验证并推送。
+>
+> **一、缺陷与修复**
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `115a6f1`（manage-service） | **宽时间窗口指标查询丢最新数据**：采样点查询用 `ORDER BY ts ASC LIMIT` 截断，3d/7d 窗口内采样点数量超过 10000 条上限时只取到最旧的一段，图表右侧（最近时段）整段缺失 | DAO 改为 `ts DESC` 取 limit 条后反转回时间升序（对外时间序契约不变），ClickHouse 路径同步 | 新增集成测试造 12000 个采样点：修复前 `last bucket = 1796790120, want >= 1796791861` **失败**，修复后通过；`go test ./internal/...` 全绿 |
+> | `cfdea9a`（manage-service） | `internal/app/instance/cluster_test.go` 残留未使用导入，该包 `go test` **构建失败**（上一轮 `404478e` 遗留） | 删除未使用的 `agentsvc` 导入 | 该包测试恢复通过 |
+> | `bc0d8c2`（manage-frontend） | **聚合模式「最新值」表格恒为空**：仅选中具体节点时才调 `/agents/:id/metrics/latest`，默认「全部节点（项目聚合）」时直接把数据源置空 → 表格显示「暂无数据」，而上方的同名指标图表有数据 | 新增 `refreshLatest()`：聚合模式用各指标序列末点回填；抽出 `latestRowsFromSeries()` 并补单测；表格标题标注数据来源 | 聚合模式表格由空变 **8 行**，时间戳与「最近刷新」一致；切节点后仍显示该节点 13 项快照 |
+> | `33e803c`（manage-frontend） | **累计计数器被当瞬时值**：`net_rx_bytes`/`net_tx_bytes`（及插件的 `rx_bytes`/`tx_bytes`）是自开机累计计数，页面按 `_bytes` 做 GB 换算后显示「当前 16214.28 GB」，还参与最大/最小/平均与 KPI 卡 | 新增 `metric-format` 计数器工具：速率 = 相邻采样差分 / 真实时间间隔（空桶按实际间隔）、回绕按 0；**关键口径：先按节点差分成速率再跨节点平均**——三节点累计基线实测 17.4TB / 2.15TB / 24.1TB 相差十倍，若先跨节点平均累计值再差分，「每桶参与聚合的节点集合变化」会被放大成假尖峰 | 聚合模式 `net_rx_bytes` 由「16214.28 GB」变为「当前 11.41 MB/s 最大 27.32 MB/s 最小 354.13 KB/s 平均 10.78 MB/s」，单位 `B/s`，曲线与 KPI 卡同步；单节点模式为「当前 27.03 MB/s」。**反例留档**：第一版先平均后差分，实测出现 `446.36 GB/s` 假尖峰，据此改为按节点差分。新增 22 项前端单测（跨节点量级差异、回绕、缺桶、乱序、字符串时间戳等） |
+> | `718ec76`（manage-frontend） | 查询范围只按所选区间展示，服务端受采样点上限约束时实际覆盖明显更短，用户无从得知 | 筛选条新增「实际覆盖 起 ~ 止」（序列首末点，末桶追加一个桶宽） | 1h 显示「12:43 ~ 13:40」、6h 显示「12:42 ~ 13:40」；选 3d 时如实显示「12:30 ~ 13:42」——指标刚开启时不再掩盖数据缺口 |
+> | `f9431f5`（manage-frontend） | 上一行的覆盖终点用「末桶起点 + 桶宽」，7d 桶宽 42 分钟（`step = range/240`），末桶 13:48 加完变成 14:30——显示到**未来时间** | 记录本次查询结束时间 `queryEnd`，终点取 `min(末桶起点 + 桶宽, queryEnd)` | 7d 由「12:24 ~ 14:30」变为「12:24 ~ 13:56」与「最近刷新」一致；1h/6h/24h/3d 同样正确 |
+>
+> **二、agent 指标采集开启（部署配置变更）**：`k8s/agent-config.template.yaml` 的
+> `control_plane.enable_metrics` 由 `false` 改为 `true`（`metrics_interval_sec: 60`）。
+> DaemonSet 是 `hostPID + hostNetwork + privileged`，内置采集器读 `/proc/stat`、`/proc/meminfo`、
+> `/proc/net/dev`，拿到的是**宿主机真实指标**；关闭时整机监控页恒为空（页面会提示
+> 「节点需开启 control_plane.enable_metrics」），该域无法深测。`enable_inventory` 等其余开关保持关闭。
+>
+> **三、部署与回归**：manage-service 以 `cfdea9a` 交叉编译（`-X ...version.Version=cfdea9a`），
+> 与前端镜像一并逐节点离线导入后滚动重启；`/version` → `cfdea9a`，6 个 Pod 全 Running、0 重启。
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 **78/78**（共 328 项）。
+> 前端 operations vitest **71/71**、`typecheck:manage` 通过；manage-service `go test ./internal/...` 全绿。
+> 业务基线经 API 核对完好：1 项目（43集群）/ 22 主机 / 1 用户 / 13 类指标持续上报；
+> 每轮临时节点与用户已按 id 删除（`GET /agents/73`、`/users/81` 均 404）。
+>
+> **注**：`/api/v1/metrics` 只保留窗口内最新 limit 条（上限 10000），因此 3d/7d 的实际覆盖
+> 取决于采样密度——单节点 60s 间隔时约 7 天，项目聚合 3 节点时约 2.3 天。页面已用「实际覆盖」明示。
+
+> **2026-12-09 13:05 深测第 6 轮（仓库域 + 并发写缺陷）**：
+>
+> **一、先给上一轮遗留的 9 项失败定性**：在改动前基线 `3ef7a61` 的 worktree 上复跑
+> `vitest.repository.config.mts`，失败集合与 HEAD **完全一致**（3 文件 / 9 项 / 129 通过）
+> → 属**上游既有失败**，与本轮 AI 页改动无交集。顺手把其中 4 个真问题修掉：
+>
+> | 提交 | 问题 | 改动 | 验证 |
+> | --- | --- | --- | --- |
+> | `d654b05` | **测试环境没有可用 localStorage**：Node 22+ 内置 Web Storage 全局在未指定 `--localstorage-file` 时取值为 `undefined`，覆盖了 jsdom 的 `window.localStorage` → repository 域 8 项用例在 `beforeEach` 的 `localStorage.clear()` 就崩（队列用例从未真正执行过） | 新增 `scripts/vitest.setup.storage.ts`：setup 阶段把 jsdom 自己的 Storage 实例挂回全局对象，jsdom 缺失时退化为内存实现 | repository vitest **138 → 139 项全绿**（operations 42/42） |
+> | `d654b05` | **上传队列在浏览器存储不可用时整体崩掉**：`RepositoryUpload.vue` 直接调 `window.localStorage.setItem/getItem` 且无任何保护（禁用 cookie / 无痕窗口 / 沙箱 iframe 抛错时，中断整个上传流程） | 抽出 `readUploadStorage` / `writeUploadStorage`，存储不可用时只放弃本地持久化、不影响上传 | 新增回归用例：存储不可用时上传仍走完。旧代码上如实报 `storage blocked`，修复后通过 |
+> | `d654b05` | **组件文件名大小写与引用不一致**：磁盘上是 `RepositoryaiAnalysisPanel.vue`，而 `detail.vue` 按 `RepositoryAIAnalysisPanel.vue` import —— macOS 大小写不敏感所以没暴露。真实影响是 **`typecheck:repository` 失败**（TS1261「文件名仅大小写不同」把同一文件当成两个），构成 Linux 上的潜伏路径风险 | 重命名为 `RepositoryAIAnalysisPanel.vue`（与引用方口径一致） | 容器内 ext4 实测：旧名时大写路径 MISSING、新名 EXISTS；`typecheck:repository` 由 FAIL 转 **PASS**。**注意**：对照实验证明旧名在 Linux 上 `npm run build` 仍成功、产物字节相同（该组件只被 `typeof` 类型引用，运行时被 tree-shake），故未造成构建失败，仅消除类型检查失败与路径隐患 |
+> | `d654b05` | 契约用例仍断言上游 `863c4fb` 已废弃的文案「由 旧系统 重试」 | 更新为「由服务端重试」（该按钮实际走管控面 API，与用例意图一致） | — |
+>
+> **二、复跑回归时撞出 ai-service 的并发写真实缺陷**（此前一直存在，只是被前面的失败项掩盖）：
+>
+> | 提交 | 问题 | 改动 | 43 实测 |
+> | --- | --- | --- | --- |
+> | `0c7aa5c` | **同会话并发两轮必有一轮失败**：`persist user message: database is locked (5) (SQLITE_BUSY)`。根因是 WAL 下事务「先 SELECT MAX(seq) 再 INSERT」—— deferred 事务先拿读快照再升级写锁，别处一旦已提交，升级即 `SQLITE_BUSY_SNAPSHOT`，而 **busy_timeout 对该错误无效**（不能靠等待解决），表现为瞬时失败 | sqlite DSN 补 `_txlock=immediate`（写锁在事务开头排队获取）；在途轮注销改为按轮实例比对，同会话并发两轮不再互相摘掉登记（否则 steer/cancel 对在途轮失灵） | 修复前探针稳定复现（40 次并发追加 **7 次**冲突）；修复后线上两轮并发均 200 且都有正文 |
+> | `ea66390` | 同一缺陷类在管控面（manage-service，DAO 里大量「读后写」事务：用户/资产/任务/运维） | 同样补 `_txlock=immediate` | `/version` → `ea66390`，`/ready` 200 |
+>
+> **三、本轮部署（三个组件重建 → 逐节点离线导入 → 滚动重启 → 线上回归）**：
+>
+> | 组件 | 提交 | 容器内产物 SHA-256（== 本地构建） | 其他 |
+> | --- | --- | --- | --- |
+> | manage-service | `ea66390` | `/app/server` `fcb52bdb517aa287…` | `/version` → `ea66390`，build_time `2026-12-09T04:47:50Z` |
+> | ai-service | `0c7aa5c` | `/usr/local/bin/ai-service` `20aaf82e587a8af5…` | 并发两轮均 200 有正文 |
+> | manage-frontend | `d654b05` | `index.html` `2988569feccd429e…` | 新包 `assets/index-2fff19b3.js`，欢迎区 4 条推荐问题正常渲染 |
+>
+> 回归：t1 **62/62**、t2 **70/70**、t3 **51/51**、t4 **67/67**、t5 phase1 **24/24**、t5 phase2 **39/39**
+> （共 **313 项全通过**；修复前 phase2 为 38/39，失败项正是「同会话并发两轮均成功」）。
+> t4（用户与权限域 + 主机资产与清单域）在本轮修复部署后补跑，67/67 通过，临时用户/临时项目
+> 全部删除、基线未污染（1 项目 / 1 用户 / 0 仓库；22 个 agent 全部在线，三个上线节点为 0.1.2）。
+> manage-frontend 质量门禁：repository vitest 139/139、operations vitest 71/71（含并发会话新增用例）、
+> `typecheck:manage` 通过、`typecheck:repository` 通过、eslint 通过；
+> 注释/行宽/复杂度门禁的违规数回到上游基线（13 项，与 `3ef7a61` 逐项一致，本轮增量为 0）。
+> ai-service 19 个包单测全通过。
+>
+> **2026-12-09 12:05 深测第 5 轮（ai-service v2 域）**：新增 `.deeptest/t5_ai_v2_phase1.py` + `t5_ai_v2_phase2.py`（共 **63 项断言**，
+> 覆盖能力/健康域、会话域、对话域（流式 + 非流式）、多轮连续性、工具域与工具失败分类、
+> 鉴权、边界输入（超长 / emoji / 非法模型）、并发与分页），并实测 `diaglite` / `diagagent`
+> 两个二进制的可运行性（此前从未被运行过）。实测出 3 个真缺陷，均已修复、部署验证并推送
+> `ai-service`（`ca93b94`）：
+>
+> | 提交 | 问题 | 改动 | 43 环境实测 |
+> | --- | --- | --- | --- |
+> | `ca93b94` | **集群内出站被 netguard 拦掉**：guardx 默认拦截后缀含 `.local`，而 K8s 服务名恒为 `*.svc.cluster.local` → 拨号层名字层直接拒，**ocm_* 管理面工具在 43 上全部不可用** | 放行名单改为主机名匹配并**在拨号层生效**；bootstrap 把配置里的集成端点（管控面/诊断端点/消息旁路/LLM 网关）登记进名单 | 修复前 `tool_result` 报「出站主机名 manage-service.manage.svc.cluster.local 命中拦截名单（后缀 .local）」；修复后工具返回真实部门/主机数据，AI 回答含 10.60.226.43/44/45 |
+> | `ca93b94` | **空闲取消一次即把会话永久毒化**：取消标记是会话行上的持久字段，只有在途轮会消费并清除它；空闲期取消后标记残留 → 之后每轮开头即判为已取消（无任何回复） | `Cancel` 先查活跃轮：无在途轮时清掉残留标记并返回 `cancel_requested=false`；轮次开始前再清一次（双保险） | 修复前第 2/3/4 轮全部 `finish_reason=cancel`；修复后同会话下一轮正常作答 |
+> | `ca93b94` | `GET /sessions/summary` 缺 `session_id` 返回 404，应为 400（同族接口一律 400） | 补缺参校验 | 400 `MISSING_SESSION_ID` |
+>
+> 另补 `AGENT_SUGGESTED_QUESTIONS` 环境变量（43 此前未配，`/suggested-questions` 返回
+> `questions: null`，控制台首屏无推荐问题），现返回 4 条。
+>
+> 回归：t5 **63/63**（phase1 24/24、phase2 39/39）、t1 62/62、t2 70/70、t3 51/51、t4 67/67。
+>
+> `diaglite` / `diagagent`：两个二进制在 Pod 内均能正常启动（diaglite 完成语料索引并监听
+> `:8787`，diagagent 监听 `:8788`）。43 上未安装插件（三节点 plugin 列表均为空），
+> 故 agent 侧插件 cron 收编 `timex/cron` 这条路径在本环境无法触发（未验证）。
+>
+> **2026-12-09 11:36 全量重建部署（四个组件全部跟到上游最新）**：
+> 先把五个仓同步到远端最新（`git fetch` + 快进），再从**已提交的 SHA** 重建全部四个组件镜像，
+> 逐节点离线导入后滚动重启。构建上下文放在 `/tmp` 隔离目录，**不写共享部署仓的产物路径**，
+> 避免与并发会话的构建互相覆盖；manage-service 从 `git worktree` 的 detached HEAD 构建，
+> 完全不碰他人工作区。
+>
+> | 组件 | 提交 | 本轮变化 | 容器内产物 SHA-256（== 本地构建） |
+> | --- | --- | --- | --- |
+> | manage-service | `117d2b5` | 上游新增 3 提交（集群重名 409 / IP 格式校验 / 删节点级联清理） | `/app/server` `06b70e3e2911a895…` |
+> | ai-service | `4ffbe2b` | 领先 17 提交：接入 oagentkit `guardx`/`toolfail`/`textx`、context budget、steer/deadline/drain | `/usr/local/bin/ai-service` `c9d38d7189682d81…` |
+> | manage-frontend | `3ef7a61` | 无新提交，镜像与线上**字节一致**（`index.html` 哈希相同） | `index.html` `057c8cae922d8fb7…` |
+> | manage-agent | `395931e` | 领先 2 提交：插件 cron 收编 `timex/cron`，robfig/cron 退役 | `/usr/local/bin/ocm-agent` `97a39ff0918bdc4f…`（三节点一致，cgo 静态） |
+>
+> manage-service 重新注入版本三元组（`Version` / `BuildCommit` / `BuildTime`），
+> `GET :30897/version` 现返回 `{version: 117d2b5, git_commit: 117d2b5acf06…, build_time: 2026-12-09T03:34:07Z}`——
+> 修掉了并发构建带来的 `build_time=unknown` 漂移（`oekit/core/version` 未注入时默认 `dev`/`unknown`）。
+>
+> 回归：t1 62/62、t2 70/70、t3 51/51（183 项全通过）；六 Pod 全 Running、`/ready` 200、
+> 四组件「容器内哈希 == 本地构建哈希」逐一核对通过。
+> 另清理并发会话遗留的 21 个 `k8s-*` 项目（删前已双份备份数据库），
+> 现库内只剩 43 基线：**1 项目 / 3 主机（全在线）/ 1 环境**。
+>
+> **manage-agent 是这轮真正升级的组件**：上一版 agent 镜像从未重建，线上跑的还是旧 `ac6390c`；
+> 本轮重建后代码到 `395931e`。agent 必须 **cgo** 构建（依赖 `mattn/go-sqlite3`，
+> `CGO_ENABLED=0` 会把 sqlite3 驱动编成 stub，真用到时直接报错），
+> 且 `go.mod` 要求 go1.26 而构建器镜像是 go1.25 → 容器内 `GOTOOLCHAIN=auto` 自动拉 1.26 工具链。
+> 版本串由 `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version` 提供（**不是** `oekit/core/version`），
+> 注入 `Version=0.1.2` / `Commit=<full sha>` / `BuildDate=<UTC>` 后，
+> agent 日志与控制台「Agent 版本」列均显示 `0.1.2 (commit: 395931e…, built: 2026-12-09T03:45:55Z)`。
+>
+> **2026-12-09 11:30 深测第 4 轮（用户与权限域 + 资产与清单域）**：
+> 新增 `.deeptest/t4_users_assets.py`（67 项），覆盖此前从未深测的两块：
+> 普通用户越权矩阵（用户/审计/菜单/路径授权/项目成员可见性/主机 CSV 导出），
+> 以及主机资产与清单域（集群 CRUD、主机批量导入导出、inventory/插件/IP 映射/指标）。
+> 实测出 3 个真缺陷，均已修复、部署验证并推送 `manage-service`：
+>
+> | 提交 | 问题 | 改动 | 43 环境实测 |
+> | --- | --- | --- | --- |
+> | `404478e` | 集群重名撞唯一索引 → 500「create cluster failed」 | dao `NameTaken` + 创建/改名预检 → 409 | 重名 409、改名撞名 409、跨项目同名允许 |
+> | `e9961d5` | IP 映射不校验 IP 格式，`999.9.9.9` 直接落库 | 复用 agent 包的 `ValidateIP` → 400 | 非法 IP 400、合法 IP 正常 |
+> | `117d2b5` | 删节点不清理 IP 映射/资产清单；`user_permissions` 存 5 条幽灵授权 | 删节点事务级联清理 + AutoMigrate 幂等清孤儿 | 孤儿 user_permissions 5→0、ip_mappings 1→0 |
+>
+> 回归：t1 62/62、t2 70/70、t3 51/51、t4 67/67；
+> 数据基线未受影响（22 项目 / 22 主机 / 1 用户 / 22 集群，无测试残留）。
+> 本轮只改了 manage-service 镜像（`/app/server` sha256 `fdbd597f2ade86b1…`，
+> 容器内 == 本地），未重建 frontend / ai-service，也未动 manage-agent（避免节点重新注册）。
+
+
+> **2026-12-08 19:54 版本可溯源重建**：线上此前是 `dev` 构建（`version=dev`、无 commit）。
+> 以 `ea069b4`（= origin/main）交叉编译并注入
+> `-X github.com/oekit/core/version.Version=ea069b4`、`BuildCommit=<full sha>`、`BuildTime=<UTC>`，
+> 重建 `manage-service:k3s43` 并滚动重启。`GET :30897/version` 现返回
+> `{version: ea069b4, git_commit: ea069b4c1ac6..., build_time: 2026-12-08T11:53:35Z}`。
+
+> **2026-12-08 16:20 深测修复批次**（已构建镜像、逐节点导入并重启 frontend / ai-service）：
+> - `manage-frontend` → `65b4e6b`：物料删除补二次确认（原先误点即永久删除）；
+>   主机列表/按 IP 跳转保留 `project_id`（此前详情页项目作用域回落到默认项目）；
+>   仓库详情「仓库配置」对已发布仓库挂载即加载；创建仓库前端校验镜像路径以 `/` 开头；AI 对话请求携带当前 `project_id`。
+> - `ai-service` → `6240140`：跳过历史里的空 assistant 消息（严格上游会 400，导致同一会话第二轮起无法继续）；
+>   新增 `ocm_list_projects` / `ocm_list_instances` 只读工具。
+> - **nginx Host 头**：`proxy_set_header Host` 由 `$host` 改为 `$http_host`（NodePort 访问会丢端口，
+>   导致 node-config 生成的 `baseurl` 为 `http://IP/repo/...` 而不可用）。两处副本均已修改：
+>   `k8s/base/manage-console.nginx.conf`、`frontend-context/nginx/manage-console.conf`。
+
+> **2026-12-08 15:30 升级批次**：`manage` 重置到 `bd6d2d6`（本地旧历史弃用，该仓无本地改动）；
+> `manage-service` → `eb56c3d`；`ai-service` → `73f2077`；`manage-frontend` → `6cc9796`
+> （在 v0.2.0 上 rebase 了 SSE 补丁，已推送到 origin/main）；
+> `manage-agent` 无变化。
+>
+> 上游这次的两个要点：
+> 1. **chart 0.3.0 自带 ai-service 反代**（`k8s/manage/files/manage-console.conf`、`nginx/manage-console.conf`），
+>    但仍只代理 `/ai/` 与 `/api/v1/ai/`，**没有** `/api/v2/ai/` —— 新前端同源直连 `/api/v2/ai/*`
+>    会落到 `location /api/` 打给 manage-service（无此路由）而 404。43 版 nginx 先本地补上
+>    `/api/v2/ai/` 段，并把过时的 `/api/v1/ocai/` 改为上游口径的 `/api/v1/ai/`；该补丁已于
+>    15:45 提交并推送到 `tuxbuddy/manage` 的 `origin/main`（`fe8257f`），之后升级按新基线拉取
+>    即自带这段，不必再在 43 覆写。
+> 2. 前端 `fix: drop stale prepare script` 修掉了 `npm ci` 报 `is-ci: command not found`
+>    （husky prepare 钩子），本机构建不再需要绕过。
+
+> **2026-12-08 上游历史重写**：`manage-service` / `manage-frontend` / `manage-agent` /
+> `ai-service` 四个仓的远端 main 都被改写过（提交信息相同但 hash 全变，主要是敏感字符串
+> 清洗与 AI 域改名）。因此本地旧历史无法快进合并，本套件的做法是：
+> **以重写后的 `origin/main` 为新基线，重放本地补丁并提交推送**。
+> 旧历史在本地保留为分支 `k3s43-pre-rewrite-20261208`（仅本地，未推送）。
+>
+> 本次推送（均为 origin/main 快进）：
+>
+> | 仓库 | 新 main | 说明 |
+> | --- | --- | --- |
+> | manage-service | `1a830a9` | status_count 语义修正 + 注册上报内核/设备类型 |
+> | manage-agent | `ac6390c` | 采集并上报 os_kernel / server_sub_type |
+> | manage-frontend | `65d3d81` | 设备类型中文展示 |
+>
+> `patches/` 下的 5 个补丁文件保留作为变更记录，但**已全部进入 origin/main**，
+> 后续不需要再 `git apply`。
+
+**当前状态（2026-12-09 13:05，仓库域 + 并发写缺陷修复后重建部署）**：
+
+| 组件 | 版本 | 镜像 | 形态 |
+| --- | --- | --- | --- |
+| manage（部署仓） | `fe8257f`（chart 0.3.0 + `/api/v2/ai` 反代） | — | — |
+| manage-service | `ea66390`（含 Version/BuildCommit/BuildTime 注入；集群重名 409 / IP 映射校验 / 删节点级联清理；+ sqlite `_txlock=immediate` 修并发写 SQLITE_BUSY） | `docker.io/tuxbuddy/manage-service:k3s43` | Deployment（NodePort 30897） |
+| manage-frontend | `d654b05`（v0.2.0：主机作用域/仓库配置/物料确认/权限数组/指标浮层 + 仓库 AI 分析 180s；+ 欢迎区推荐问题修复 / 测试环境 localStorage 修复 / 上传队列存储加固 / 面板文件名大小写修正） | `docker.io/tuxbuddy/manage-frontend:k3s43` | Deployment（NodePort 30896） |
+| ai-service | `0c7aa5c`（oagentkit guardx/toolfail/textx 接入、context budget、steer/deadline/drain；+ 43 三缺陷修复：集群内出站放行 / 取消不毒化会话 / summary 缺参 400；+ 并发写 SQLITE_BUSY 与并发轮注销修复） | `docker.io/tuxbuddy/ai-service:k3s43` | Deployment（ClusterIP 18000，nginx `/ai/` 反代） |
+| manage-agent | `395931e`（插件 cron 收编 `timex/cron`；版本串 `0.1.2`，cgo 静态构建） | `docker.io/tuxbuddy/manage-agent:k3s43` | DaemonSet（每节点 1 个） |
+
+## 版本标签 `deploy-2026-12-08`
+
+以 **2026-12-08 20:1x（UTC 12:1x）** 的线上状态打标签，三组件均从对应仓库的 `origin/main` 干净工作区重建，
+并用「容器内文件哈希 == 本地构建产物哈希」逐组件核验（镜像 tag 固定且 `imagePullPolicy: Never`，
+docker 本地 `.Id` 是 manifest list 摘要，与 containerd 记录的 config digest 不同属正常现象）。
+
+| 组件 | 提交 | 二进制/产物 SHA-256（pod == local） | 其他 |
+| --- | --- | --- | --- |
+| manage-service | `c73b28bd9ae2c213bca2c0b51cc600d116aa33a1` | `/app/server` `0e9a20f8beeaac18…` | `/version` → `c73b28b`，build_time `2026-12-08T12:08:41Z` |
+| manage-frontend | `3ef7a614168f73763fac16f2e032b2a04cb9441a` | `index.html` `057c8cae922d8fb7…` | SPA 资源 `index-9046781c.js`（由 `3ef7a61` 构建，与线上一致） |
+| ai-service | `62401402047ed3f9f3f12c2114649dc4146c2dbc` | `/usr/local/bin/ai-service` `b18a23bcd7b6b29c…` | ClusterIP 18000 |
+| manage-agent | `ac6390c606e66382b2606da49524dd2ffe2bd3e4`（版本串 `0.1.1`） | — | DaemonSet，镜像未重建 |
+
+重建与部署命令见「重新构建与部署」；三组件一起 `rollout restart`，Pod 全部 Running，`/ready` 200，
+核心 API 回归 62/62 通过。
+### 2026-12-08 21:00 清库重建（43 基线）
+
+按需求清空控制面数据库并只重建 43 基线。旧库未被删除，保留在两处：
+
+- 本地：`.deeptest/backup/app.db.20261208-205637`（含 `-wal`/`-shm`，`PRAGMA integrity_check` = ok）
+- 集群：PVC `manage-data` 的 `/data/_backup_20261208-205840/app.db`
+
+清空前：22 个项目（21 个 `k8s-*` + 43集群）、22 台节点、2405 条审计、0 个仓库。
+清空方式：`scale deploy/manage-service --replicas=0` → 用一个挂 PVC 的临时 Pod 把 `app.db*` 移入备份目录 → 恢复副本。
+`/data/artifacts`、`/data/publish` 保留未动。
+
+重建结果（新库自增 ID 从 1 开始）：
+
+| 对象 | 值 |
+| --- | --- |
+| 部门 | `43集群`（en_name `k3s43`），id=1 |
+| 环境 | `k3s43`，id=1，agent_count=3 |
+| 主机 | 10.60.226.43 / .44 / .45，UUID 与清库前一致（machine-id 不变），已批量映射 |
+| 内置命令 | 启动时自动补齐 11 条（project_id=0） |
+| admin | 由 `ADMIN_INITIAL_PASSWORD` 重新播种，口令不变 |
+
+节点自动回归依赖 agent 的 401 重注册逻辑（`internal/httpreport/runner.go` 的 `ensureRegistered`）：
+旧 agent_token 失效后一个心跳周期内自动用共享注册令牌重新注册，无需重灌 agent 数据。
+其余 19 台其它集群的 agent 也会自动重注册但保持未归属（`project_id=null`），按本次要求不恢复其项目。
+
+验收：`/projects/1/overview` → `machine_count=3 / online_count=3 / cluster_count=1`；控制台仪表盘与主机列表各 3 行在线。
+集群里 4 个工作负载全部就绪，控制面已登记 3 个受管节点
+（`ubuntu-2404-k3s-master01/worker01/worker02`，上报真实节点 IP/MAC 与 Ubuntu 24.04 系统版本）。
+
+上游仍在活跃推送，判断是否最新要用 `git ls-remote` 直接比远端 HEAD
+（浅克隆 + SSH 超时会让 `git fetch` 静默漏更新）。
+
+## 为什么需要这一套定制
+
+43 集群（kubectl 上下文 `k3s43`，三台 aarch64 节点 10.60.226.43/44/45）的硬约束：
+
+1. **节点拉不到任何镜像**：docker.io / ghcr.io 都不可达，也没有镜像仓库
+   （连 `alpine:3.20` 拉取都 ImagePullBackOff）。
+   → 镜像只能本机构建后 **逐节点离线灌入 containerd**。
+2. **办公网到集群只有「节点 IP + NodePort」可达**：ingress-nginx 的 ClusterIP
+   （10.43.141.192）不可达，`*.k3s.local` 在办公网也不解析。
+   → 不用 Ingress，改 NodePort。
+3. **Pod 内无 DNS 出网**：镜像、apt/apk 源都不能在集群里现取。
+
+## 本目录内容
+
+| 文件 | 说明 |
+| --- | --- |
+| `Dockerfile.service` | manage-service **运行时**镜像（上游是 golang 多阶段构建，见下方「为什么不用上游构建」） |
+| `Dockerfile.frontend` | manage-frontend 构建（基础镜像 `nginx:alpine`，含 Asia/Shanghai 时区） |
+| `Dockerfile.ai-service` | ai-service 运行镜像（三个二进制：server / diaglite / diagagent） |
+| `Dockerfile.agent` | manage-agent 运行镜像（alpine + 静态二进制） |
+| `frontend-context/` | 前端构建上下文（`dist/` + 43 版 `manage-console.conf`） |
+| `service-dist/` | 后端构建上下文（`server` 二进制 + `configs/`） |
+| `ai-dist/` | ai-service 构建上下文（三个 arm64 二进制） |
+| `agent-dist/` | manage-agent 构建上下文（arm64 静态二进制） |
+| `k8s/base/` | 43 适配清单：镜像名换成本地 tag、Service 改 NodePort、去掉 catch-all Ingress、43 版 nginx 配置、agent DaemonSet |
+| `k8s/secret.yaml` | 本机 openssl 生成的密钥（JWT / admin 口令 / agent 注册令牌），**勿外传**（已被 .gitignore 排除） |
+| `k8s/agent-config.template.yaml` | agent 配置模板（`__AGENT_REGISTER_TOKEN__` 由 deploy.sh 渲染进 Secret） |
+| `import-images.sh` | 逐节点离线导图（docker save → kubectl cp → k3s ctr images import） |
+| `deploy.sh` | `apply` / `restart` / `status` / `logs` |
+
+## 部署形态
+
+- 命名空间：`manage`
+- 控制面：`manage-service`（NodePort **30897**），SQLite 落在 PVC `manage-data`（20Gi，local-path）
+- 控制台：`manage-frontend`（NodePort **30896**），nginx 反代 `/api`、`/repo`、`/ai/` 到后端
+- AI 助手：`ai-service`（ClusterIP 18000），与控制面共用同一个 `AUTH_JWT_SECRET`
+- 节点 agent：`manage-agent` DaemonSet，**每节点一个 Pod**，三节点全部 Running 并已注册
+- 镜像：`docker.io/tuxbuddy/manage-{service,frontend,ai-service,agent}:k3s43`，
+  `imagePullPolicy: Never`（离线镜像，绝不回源）
+- 选 SQLite 而非 MySQL overlay：overlay 需要 mysql:8.4 镜像，43 拉不到（基线 SQLite 无外部依赖）
+
+### manage-agent 的容器化适配
+
+上游把 agent 设计成「宿主机级组件」（systemd 常驻、需要看到宿主机的网卡/进程/文件系统）。
+43 没有可用 registry，镜像只能离线导入，因此用 privileged DaemonSet 承载：
+
+| 手段 | 作用 |
+| --- | --- |
+| `hostNetwork: true` | agent 看到宿主机网卡，上报真实节点 IP/MAC |
+| `hostPID: true` | 任务/运维能看宿主进程 |
+| `unshare --uts` + `hostname $NODE_NAME` | 新建 UTS 命名空间把 hostname 设成**真实节点名**（否则上报的是 Pod 名）。busybox 自带 unshare/hostname，Alpine 基础镜像即可 |
+| 挂载宿主 `/etc/os-release`、`/etc/machine-id` | 上报真实 OS（Ubuntu 24.04）与稳定 uuid |
+| 挂载宿主 `/opt/ocm-agent`、`/`→`/host` | 数据目录持久化；仓库配置落到宿主机 `/host/etc/...` |
+| `control_plane.enabled: true` | 走 HTTP 控制面（`http://manage-service.manage.svc.cluster.local:18080`），不建 TCP 帧连接 |
+
+高危开关**全部保持关闭**：`execute_commands`、`enable_ops`、`allow_upgrade`、`allow_restart`、
+`allow_package_install`、`allow_plugin_management`、`enable_metrics`、`enable_inventory`。
+
+## 访问
+
+- 控制台：<http://10.60.226.43:30896/>
+- 控制面 API：<http://10.60.226.43:30897/api/v1/...>
+- 公开镜像源：<http://10.60.226.43:30897/repo/...>
+- 登录账号 `admin`，初始口令见 `k8s/secret.yaml` 的 `ADMIN_INITIAL_PASSWORD`（首次登录后请改密）
+
+## 为什么不用上游构建方式
+
+| 上游做法 | 43 环境的问题 | 本套件做法 |
+| --- | --- | --- |
+| `FROM golang:1.27-alpine` 多阶段构建 | 本机 docker.io 拉 golang 基础镜像长时间停滞，构建卡死 | 本机直接交叉编译：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`（sqlite 驱动是纯 Go 的 glebarez/sqlite，不需要 cgo） |
+| agent 用 `CGO_ENABLED=1` + musl 编译（依赖 mattn/go-sqlite3） | 本机没有 linux/arm64 交叉 C 工具链 | 在 `golang:1.27-alpine` 容器里原生构建（容器本身就是 arm64），产出 `-extldflags -static` 静态二进制 |
+| `GOPROXY` 默认 proxy.golang.org | 本机 proxy.golang.org 不通；`direct` 回源 github.com 也会卡住 | manage-service 用 `GOPROXY=https://mirrors.aliyun.com/goproxy,direct`；agent 用 `https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct` |
+| 前端基础镜像 `opencloudos9-minimal` + `dnf install nginx` | arm64 可用性与 dnf 源可达性都未验证；其 `entrypoint.sh` 会 `cp` 覆盖 `k8s` 用 ConfigMap subPath 只读挂载的 `nginx.conf` | `nginx:alpine`（arm64 官方镜像）+ 镜像内置同一份 43 版 `manage-console.conf`；k8s 仍用 ConfigMap 覆盖 |
+| 上游已改为 Helm chart（`k8s/manage`，chart-v0.2.0） | chart 的主 Service 固定 ClusterIP、没有 NodePort 开关；本机无 helm；既有 PVC/Service 无 helm 归属标签，helm install 会拒绝接管（删 PVC 会丢 SQLite 数据） | 继续用本套件适配清单，把 chart 的配置/模板变化同步进来 |
+| `k8s/base/ingress.yaml`（无 host 的 catch-all） | 会抢占整集群默认入口，且 ingress-nginx ClusterIP 在办公网不可达 | 删除该文件，Service 改 NodePort |
+
+## 重新构建与部署
+
+```bash
+cd ../manage-frontend
+npm ci && npm run build                       # 出 dist/
+rm -rf ../manage-deploy-k3s43/frontend-context/dist
+cp -R dist ../manage-deploy-k3s43/frontend-context/dist
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.frontend \
+  -t docker.io/tuxbuddy/manage-frontend:k3s43 ../manage-deploy-k3s43/frontend-context
+
+cd ../manage-service
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -ldflags "-s -w \
+    -X github.com/oekit/core/version.Version=ec68092 \
+    -X github.com/oekit/core/version.BuildCommit=ec68092b2304c993b78b7db4a823d247e45b0ad4" \
+  -o ../manage-deploy-k3s43/service-dist/server ./cmd/server
+cp -R configs/. ../manage-deploy-k3s43/service-dist/configs/
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.service \
+  -t docker.io/tuxbuddy/manage-service:k3s43 ../manage-deploy-k3s43/service-dist
+
+# ai-service：三个二进制
+cd ../ai-service
+for b in server:ai-service diaglite:diaglite diagagent:diagagent; do
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+  GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -trimpath -o ../manage-deploy-k3s43/ai-dist/${b#*:} ./cmd/${b%%:*}; done
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.ai-service \
+  -t docker.io/tuxbuddy/ai-service:k3s43 ../manage-deploy-k3s43/ai-dist
+
+# manage-agent：musl + cgo 静态二进制（容器即 arm64，无需交叉工具链）
+cd ../manage-agent
+docker volume create manage-go-mod-cache   # 复用模块缓存，避免每次重下依赖
+docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
+  -v manage-go-mod-cache:/go/pkg/mod \
+  -v ../manage-deploy-k3s43/agent-dist:/out \
+  -e GOTOOLCHAIN=local -e CGO_ENABLED=1 \
+  -e GOPROXY='https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct' \
+  -e GOSUMDB=sum.golang.google.cn \
+  docker.m.daocloud.io/library/golang:1.27-alpine \
+  sh -c 'apk add --no-cache gcc musl-dev && go build -trimpath -tags osusergo,netgo \
+    -ldflags "-s -w -extldflags -static -X gitee.com/OpenCloudOS/ocmanager/tms/pkg/version.Version=0.1.0" \
+    -o /out/ocm-agent ./cmd/ocm-agent'
+docker build --platform linux/arm64 \
+  -f ../manage-deploy-k3s43/Dockerfile.agent \
+  -t docker.io/tuxbuddy/manage-agent:k3s43 ../manage-deploy-k3s43/agent-dist
+
+bash ../manage-deploy-k3s43/import-images.sh   # 四个镜像灌到三个节点
+bash ../manage-deploy-k3s43/deploy.sh apply    # 应用清单（ConfigMap 变更在这里生效）
+bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 + pullPolicy Never，需显式重启
+```
+
+**镜像 tag 固定（`:k3s43`）时，重新导入镜像不会自动触发滚动更新**（Pod 模板没变），
+必须显式 `deploy.sh restart`；ConfigMap / Secret 变更同样需要重启才会被进程读到。
+
+## 踩坑记录（43 环境特有）
+
+1. **containerd 会 GC 掉没被容器引用的镜像**：`alpine:3.20` 就这么消失过，导致导入 Pod 退回
+   registry 拉取 → ImagePullBackOff（节点无出网）。`import-images.sh` 因此改为
+   **强制 `imagePullPolicy: Never` + 候选基础镜像逐个快速回退**
+   （`manage-service:k3s43` → `nginx:1.27-alpine` → `postgres:16-alpine` → `busybox:1.36` → `alpine:3.20`），
+   缺失时立即 ErrImageNeverPull，而不是干等 registry 超时。
+2. **浅克隆会漏提交**：`manage` 仓用 `--depth` 克隆时，`git fetch` 偶尔被 SSH 超时打断而
+   没更新 `origin/main`。判断是否最新要用 `git ls-remote` 直接比远端 HEAD。
+3. **导图包必须带镜像 ID**：早期按镜像名固定包名（`..._k3s43.tar.gz`），镜像重建后
+   `[ -f "$tgz" ]` 命中上一轮的旧包 → 节点 tag 没更新、Pod 仍跑旧镜像，而且 `imageID`
+   看不出差别（同一 Dockerfile 的 config digest 会变，容易被误判）。现在包名带镜像 ID
+   （`..._<id12>.tar.gz`），镜像一变必然重新导出。
+4. **验证导入是否真的生效**：比对节点 containerd 的 digest 与本机镜像 digest，
+   而不是只看 Pod 的 `imageID`：
+   ```bash
+   kubectl --context k3s43 -n manage exec <导入Pod> -- \
+     /usr/local/bin/k3s ctr images ls 2>/dev/null | grep manage-frontend | awk '{print $1, $3}'
+   docker image inspect docker.io/tuxbuddy/manage-frontend:k3s43 --format '{{.Id}}'
+   ```
+   两边 digest 一致才算导到位；随后 `deploy.sh restart` 才会让 Pod 用上新镜像。
+5. GitHub SSH 通道时通时不通（本次多次 `Connection to ... port 22: Operation timed out`），
+   克隆/拉取要带重试；判断是否最新要用 `git ls-remote` 直接比远端 HEAD。
+6. **agent 的 `tms/proto` 依赖曾经拉不到**：`gitee.com/OpenCloudOS/ocmanager/tms/proto` 报
+   `invalid version: unknown revision 10fa3415a2cc`。真实原因是 **goproxy.cn / 腾讯云 / 华为云
+   代理都能取到该模块**（gitee 仓库本身也是公开可匿名 clone 的），当时是瞬时网络故障叠加代理回退策略不对。
+   现在统一用 `GOPROXY=https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct`。
+   万一代理仍失败：`git clone https://gitee.com/OpenCloudOS/ocmanager.git` 后用 `replace` 指向本地路径。
+7. **agent 需要 cgo（mattn/go-sqlite3），本机没有 arm64 交叉 C 工具链**：
+   在 `golang:1.27-alpine` 容器里构建（容器本身就是 arm64），`-extldflags -static` 产出静态二进制，
+   同一份产物可跑在 glibc（Ubuntu 24.04 节点）与 musl 上。
+8. **容器里的 hostname 不是节点名**：agent 用 `os.Hostname()` 上报资产名，Pod 名会带 hash 后缀。
+   解法是容器内 `unshare --uts` 新建 UTS 命名空间再 `hostname $NODE_NAME`（Downward API 取 `spec.nodeName`），
+   busybox 自带这两个 applet，无需额外镜像依赖。
+9. **agent 不能用 `CGO_ENABLED=0` 构建**：`mattn/go-sqlite3` 在无 cgo 时会编成 stub，
+   `ongoing_tasks` 等 SQLite 能力在真用时才报错（构建期无任何提示，很容易漏过去）。
+   43 环境没有 linux/arm64 交叉 C 工具链，仍须在 arm64 容器里 `CGO_ENABLED=1` + `-extldflags -static` 构建。
+10. **agent 的版本串注入路径不是 `oekit/core/version`**：它来自
+   `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version`（字段 `Version` / `Commit` / `BuildDate`），
+   注错包路径时二进制照常构建、启动也照常，但日志与控制台永远显示 `dev (commit: unknown, built: unknown)`。
+   2026-12-09 起三个服务统一到 **go 1.27**（`go.mod` 的 `go` 指令），构建器镜像也随之换成
+   `golang:1.27-alpine`；镜像内加 `GOTOOLCHAIN=local` 就够，不再依赖自动拉工具链。
+
+## 把节点关联进控制台（部门 / 环境 / 主机）
+
+控制台的三层归属是：**部门（= project）→ 环境（= cluster）→ 主机（= agent）**。
+注意控制台界面上叫「创建部门」，实际调的是 `POST /api/v1/projects`；
+`/api/v1/departments` 是另一套「组织架构」树，与主机列表无关。
+
+本环境已执行过的完整流程（可复现）：
+
+```bash
+# 令牌：admin 登录控制台拿 JWT
+TOKEN=$(curl -sS -X POST http://10.60.226.43:30896/api/v1/auth/login \
+  -H 'Content-Type: application/json' -d '{"username":"admin","password":"<口令>"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["token"])')
+
+# 1) 建部门（=project）→ 返回 project id
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"43集群","en_name":"k3s43","description":"k3s43 三节点集群"}'
+
+# 2) 建环境（=cluster）→ 返回 cluster id
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects/1/clusters \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"k3s43","description":"Ubuntu 24.04 aarch64 三节点"}'
+
+# 3) 把 agent 关联进环境（用完整 agent_uuid，不能用截断的前缀）
+curl -sS -X POST http://10.60.226.43:30897/api/v1/projects/1/cluster-instance-mappings \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cluster_id":1,"instance":{"agent_uuid":"<完整 uuid>"}}'
+```
+
+`agent_uuid` 取自 `GET /api/v1/agents` 的 `agent_uuid` 字段（32 位），
+截断会报 `code:1004 agent not found`。
+
+本环境结果：部门「43集群」(id=1)、环境 `k3s43`(id=1)，三台节点全部 online，
+主机页显示 3 条、Agent 覆盖率 100%。
+
+## 本地补丁（相对上游 main）
+
+| 补丁 | 目标 | 说明 |
+| --- | --- | --- |
+| `patches/0001-overview-status-count.patch` | `manage-service` | 修 `/api/v1/projects/:id/overview` 的 `status_count` 语义，使控制台「在线/离线/初始化」正确显示 |
+| `patches/0002-agent-hardware-fields.patch` | `manage-service` | 注册接口接收并落库 `os_kernel` / `server_sub_type`（IDL + 生成模型 + handler + service 三处落库） |
+| `patches/0003-manage-agent-hardware.patch` | `manage-agent` | agent 采集宿主内核版本与设备类型（physical/virtual）并在注册时上报 |
+| `patches/0004-manage-frontend-device-type-label.patch` | `manage-frontend` | 「设备类型」列显示中文（虚拟机/物理机/容器），映射统一收敛到 `@/manage/terms` |
+| `patches/0005-manage-frontend-ai-delta-compat.patch` | `manage-frontend` | SSE 增量字段 `content/delta` 双兼容，修复助手回复不显示（提交 `6cc9796`，已推送） |
+
+应用方式（在上游 clone 里）：
+
+```bash
+cd ../manage-service
+git apply ../manage-deploy-k3s43/patches/0001-overview-status-count.patch
+gofmt -w internal/app/instance/service.go
+```
+
+补丁只改后端，**不需要重建前端镜像**。版本号编成 `ec68092-p1`
+（`/version` 可查），以便与纯上游的 `ec68092` 区分：
+
+```bash
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+GOPROXY=https://mirrors.aliyun.com/goproxy,direct GOSUMDB=sum.golang.google.cn \
+  go build -ldflags "-s -w \
+    -X github.com/oekit/core/version.Version=ec68092-p1 \
+    -X github.com/oekit/core/version.BuildCommit=ec68092b2304c993b78b7db4a823d247e45b0ad4+p1" \
+  -o ../manage-deploy-k3s43/service-dist/server ./cmd/server
+```
+
+> 升级上游代码时注意：`git pull` 前先确认这个补丁是否已被上游修复，
+> 若已修复就 `git checkout -- internal/app/instance/service.go` 丢弃本地改动。
+
+### AI 助手接口前缀变更（新基线踩坑）
+
+新基线把 AI 助手接口从 `/api/v2/ocai/*` 改名为 **`/api/v2/ai/*`**，而且前端是**同源直连**
+（不再走 `/ai/` 前缀）。43 的 nginx 必须显式反代这个前缀，否则请求会落到
+`location /api/` 打到 manage-service（那里没有该路由）→ 页面报 404、控制台 console 有
+`请求失败（404）`：
+
+```nginx
+location /api/v2/ai/ {
+    proxy_pass http://ai-service:18000;   # 注意不要带结尾斜杠，保持路径原样
+    proxy_buffering off;                  # SSE 流式
+    proxy_read_timeout 600s;
+}
+```
+
+该段已加进 `k8s/base/manage-console.nginx.conf` 与镜像内置的
+`frontend-context/nginx/manage-console.conf`（两份保持一致）。
+
+
+## AI 助手已接入办公网 LLM 网关
+
+| 项 | 值 |
+| --- | --- |
+| Base URL | `https://tokens.kylinos.cn/v1`（APISIX 3.12 网关） |
+| 默认模型 | `cec-ds-flash`（网关侧路由到 DeepSeek-V4.1-Flash），控制台显示名 CEC DeepSeek Flash |
+| 追加模型 | `cec-glm5.3`（经 `LLM_EXTRA_YAML` 注册，控制台显示名 CEC GLM-5.3） |
+| 凭据 | `k8s/secret.yaml` 的 `LLM_API_KEY` / `LLM_EXTRA_YAML`（**不入库**，经 Secret 注入） |
+| 管控面工具 | `MANAGER_BASE_URL=http://manage-service.manage.svc.cluster.local:18080`，`MANAGER_TOKEN` 留空 = 转发登录用户 JWT |
+
+**踩坑一：域名解析只在办公网/集群内可用。**
+`tokens.kylinos.cn` 在集群 Pod 内解析到 `10.44.100.108`，但在本机 macOS 上三个 DNS
+（内网 10.10.40.254 / 8.8.8.8 / 223.5.5.5）全部返回 **NXDOMAIN**。
+所以「本机 curl 测不通」不代表集群不通——务必在 Pod 里验证：
+
+```bash
+kubectl --context k3s43 -n manage exec deploy/ai-service -- \
+  sh -c 'getent hosts tokens.kylinos.cn && wget -q -S -O /dev/null https://tokens.kylinos.cn/v1/models'
+```
+
+证书链合法（Pod 内不跳过校验即 200），**不需要** `insecure_skip_verify`。
+
+**踩坑二：前端与 ai-service 的 SSE 字段不一致（已修）。**
+ai-service 对 `text` / `thinking` 事件发 `{"delta": "..."}`，而控制台流式消费端只读
+`jsonData.content`，症状是**助手气泡里只有「第 N 轮次」标题、正文和思考过程都不显示**，
+但接口 200、事件流本身完全正常。补丁 `0005` 改为 `content ?? delta` 双字段兼容。
+
+**验证过的链路**（均为真实调用）：
+
+| 检查 | 结果 |
+| --- | --- |
+| `GET /api/v2/ai/models` | 200，返回 cec-ds-flash + cec-glm5.3 |
+| `GET /api/v2/ai/health` | 200，`oc_manager.enabled=true` |
+| 非流式 `/chat` | 200，内容正常，cec-ds-flash 约 0.6s |
+| SSE 流式 `/chat` | `text` 增量 → `token_usage` → `done` 正常 |
+| 工具调用 | 模型自动调 `ocm_describe_instance(ip=10.60.226.43)`，返回真实资产（主机名/内核/设备类型） |
+| 控制台界面 | 发消息后正文与「已完成思考」均正常渲染，无 console 错误、无失败请求 |
+
+### 仓库运维「AI 分析」接入（manage-service 侧）
+
+仓库 AI 分析**不走 ai-service**，而是 manage-service 自己直接调 OpenAI 兼容接口
+（`internal/app/ai`，请求 `{AI_BASE_URL}/v1/chat/completions`）。因此需要给
+manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个上游网关：
+
+| 变量 | 值 | 说明 |
+| --- | --- | --- |
+| `AI_BASE_URL` | `https://tokens.kylinos.cn` | **不带 `/v1`**（代码会自己拼 `/v1/chat/completions`；写成 `.../v1` 会变成 `/v1/v1/...`） |
+| `AI_API_KEY` | Secret `manage-secrets/LLM_API_KEY` | 与 ai-service 共用同一把密钥，不落明文 |
+| `AI_MODEL` | `cec-ds-flash` | 网关路由到 DeepSeek-V4.1-Flash |
+| `AI_TIMEOUT_SEC` | `60` | 单次分析后端超时 |
+
+两点实测结论：
+
+1. **前端必须放宽超时**：全局 axios 超时是 20s，而一次真实分析耗时 **28~32s**，
+   UI 会直接报 `timeout of 20000ms exceeded`（后端其实成功了）。前端已对
+   `/repositories/:id/ai-analysis` 单独设置 180s 超时。
+2. **删除仓库要级联清理分析历史**：`repository_ai_analyses` 每行含问题+回答全文，
+   早期仓库删除不会清它，会一直留孤儿数据；现在 `Service.Delete` 会级联删除。
+
+未配置时接口返回 `503 AI is not configured (set AI_BASE_URL)`，控制台会提示
+「控制面未配置仓库 AI 分析服务…；AI 智能助手走 ai-service，不受影响」。
+
+
+## 已知边界
+
+- **控制台「主机」页需要部门归属才会显示节点**：控制台主机页按「部门/项目」作用域取数
+  （`HostList.vue` 里 `if (!projectId.value) return;`），全新安装时 `/api/v1/projects` 为空
+  ⇒ 页面显示「暂无数据」，即使 agent 已注册成功。**已在本环境创建并关联**（见下节）。
+- **控制台「在线/离线/初始化」恒为 0 —— 已修复**：上游后端 `Overview.StatusCount`
+  填的是**准入状态**聚合（`{allowed, blocked}`），而前端 `HostList.vue` 与老版
+  `list.vue` 都读 `status_count.online` / `.offline` / `.init`，key 对不上 ⇒ 恒渲染 0。
+  已打本地补丁 `patches/0001-overview-status-count.patch`（版本号记作 `ec68092-p1`）：
+  `status_count` 改为 `{init, online, offline}`，并新增 `init_count` 字段与老页面约定对齐
+  （`init` = 已录入但未安装 agent，等价 `agent_missing_count`）。修复后控制台显示
+  「初始化 0 / 在线 3 / 离线 0」。
+- **物理机/虚拟机与内核版本 —— 已修复**：agent 0.1.1 起在注册时上报 `os_kernel` 与
+  `server_sub_type`。探测方式：
+  - 内核：读 `/proc/sys/kernel/osrelease`（容器内即**宿主内核**，等价 `uname -r`），兜底解析 `/proc/version`；
+  - 设备类型：`/sys/hypervisor/type` → DMI `sys_vendor`/`product_name` 关键词（kvm/qemu/vmware/…）
+    → `/proc/cpuinfo` 的 `hypervisor` 标志；都读不到时返回 `unknown`（宁可不填，不误判成物理机）。
+  本环境三节点上报 `virtual` + `6.8.0-134-generic`，控制台显示「虚拟机 3 / 占比 100%」。
+  控制台「设备类型」列已按中文展示（虚拟机/物理机/容器），映射统一在
+  `src/manage/terms.ts` 的 `deviceTypeLabel()`，主机列表与主机详情共用，避免两处文案漂移。
+  ⚠ 后端为接收这两个字段改了 `gen/` 生成代码（`RegisterAgentReq` 加两个仅用于 HTTP 绑定的字段）
+  与 `idl/http/agent.proto`。若上游重新生成 pb，这里的字段需要重新补齐。
+- **接口时间格式变化**：新基线把 `last_seen_at` / `created_at` 等字段从 Unix 秒改成
+  RFC3339 字符串（带纳秒）。控制台 `formatTime` 兼容两种形态，页面正常；
+  但自己写脚本读接口时要按字符串解析。
+- **ai-service 未配置 LLM 上游**：`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 为空，
+  服务与页面可用，但对话接口返回「未配置」。要在 `k8s/base/ai-service.yaml` 的 ConfigMap 里补。
+  manage-service 自身的 OCAI（`ocai.base_url` / `api_key`）同样为空。
+- **agent 的仓库刷新命令在容器内执行**：仓库配置文件能正确落到宿主机（`/host/etc/yum.repos.d/...`），
+  但 `dnf makecache` / `apt-get update` 跑在容器里，刷不了宿主机的包缓存（容器化固有限制）。
+  仓库下发链路目前**只做过代码级核对**（路径白名单在 join root 之前校验），未在 43 上实际下发过仓库。
+- **agent 配置文件热加载失效**：agent 启动时 DEBUG 级别报 `fsnotify.NewWatcher err: too many open files`。
+  实测宿主 inotify 实例已达 **135 个**（`/proc/sys/fs/inotify/max_user_instances=128`，按 UID 计数，
+  k3s/containerd/kubelet 等 root 进程占满），fsnotify 拿不到新实例 → 文件监听没起来。
+  该报错非致命（注册与心跳正常），但**改 agent 配置后必须 `deploy.sh restart`**，不能等自动重载。
+- **登录防爆破 / OCAI 限流已生效**：manage-service `ec68092` 实现了
+  `auth.login_lockout_*`（5 次 / 10 分钟窗口 / 锁 15 分钟）与 `ocai.rate_qps`，
+  配置已随 ConfigMap 下发。⚠ 连续输错 5 次会把 admin 锁 15 分钟。
+- **仓库元数据未签名**：服务日志有 `REPOSITORY_SIGNING_KEY_FILE is not set` 告警，
+  发布出来的仓库元数据**未签名**。要签名需挂载签名密钥文件并设 `REPOSITORY_SIGNING_KEY_FILE`。
+- **overlays/mysql、overlays/clickhouse 在 43 不可用**（依赖 registry 镜像）。
+- 节点重启或 k3s 重装后需重跑 `import-images.sh`（镜像只存在于 containerd 的本地 content store）。
+- 容器时区：**前端**为 Asia/Shanghai（与上游一致）；**服务端**为 UTC（上游 Dockerfile 同样未设 TZ）。
+  接口返回的时间戳是 Unix 秒（如 `created_at: 1796650736`），控制台按浏览器本地时区渲染，不受影响。
+
+## 审计（auditd）链路
+
+命令助手的「查看审计事件 / 监控文件修改 / 监控系统时间修改」需要宿主机 auditd。43 上的落地方式：
+
+- **宿主机装包**：`apt-get install -y --no-install-recommends auditd`（Ubuntu 24.04 arm64，ports.ubuntu.com 可达）。
+  ⚠ **装包时必须带 `NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l`**：Ubuntu 的 needrestart 默认会
+  `systemctl restart k3s.service ...`，实测会让 **API Server 掉 ~50 秒**（三台都是 control-plane）。
+  节点解析不到外网域名时，可从已装好的节点取 `libaudit-common/libaudit1/libauparse0t64/auditd` 的 deb
+  用 `dpkg -i` 离线装（版本要对齐，否则 `depends on libaudit1 (= x)` 报错）。
+- **规则**：`/etc/audit/rules.d/ocm.rules`
+
+  ```
+  -w /etc/localtime -p wa -k ocm_time_change
+  -w /etc/os-release -p wa -k ocm_file_change
+  ```
+
+  然后 `augenrules --load`。命令助手运行时用 `auditctl -w ... -k ...` 加的规则只在内核里，重启即失效。
+- **容器里怎么拿到工具**：agent 镜像是 alpine，没有 `ausearch/aureport/auditctl`。DaemonSet 的
+  `prepare` initContainer 会在宿主 `/opt/ocm-agent/bin` 下生成 `chroot /host /usr/sbin/<tool>` 包装
+  脚本，容器 PATH 首位加上该目录；`/var/log/audit` 以只读方式挂进容器，供直接 `grep` 日志。
+  这样不用为几个命令重打 agent 镜像。
+- **执行开关**：`control_plane.execute_commands: true`（agent 不开启时命令只会停在「等待执行」，
+  60 分钟后被控制面收割成「未执行」）。
+- **内置命令**：「查看审计事件」= `ausearch -k {key} -ts recent -i`，无事件时退回
+  `aureport -k --start recent` 的 key 汇总。不要再写成 `aureport --summary -k`（会报
+  `Unimplemented option`），也不要写成 `ausearch | tail || aureport`（管道退出码取自 tail，
+  回退分支永远进不去）。

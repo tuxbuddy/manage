@@ -1,0 +1,19 @@
+# manage-service 数据 PVC（SQLite + 物料 + 发布树共用）
+# resource-policy: keep —— helm uninstall 不删除数据卷，需手动清理
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "manage.fullname" . }}-data
+  labels:
+{{ include "manage.labels" . | indent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.service.storage.className }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.service.storage.size }}

@@ -1,0 +1,28 @@
+{{ .Chart.Name }} 已部署（release: {{ .Release.Name }}，namespace: {{ .Release.Namespace }}）
+
+控制台 / 控制面 API / 公开镜像源共用一个入口：
+
+{{- if .Values.ingress.enabled }}
+  {{- if .Values.ingress.host }}
+  http://{{ .Values.ingress.host }}/
+  {{- else }}
+  # ingress 未设 host（通配），获取入口地址：
+  kubectl -n {{ .Release.Namespace }} get ingress {{ include "manage.fullname" . }}
+  {{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "manage.fullname" . }}-frontend 8080:80
+  # http://127.0.0.1:8080/
+{{- end }}
+
+  控制台     <入口>/manage/        （admin / ADMIN_INITIAL_PASSWORD，首次登录后请改密）
+  控制面 API <入口>/api/v1/...
+  镜像源     <入口>/repo/<id>/current/...
+
+Agent 的 control_plane.base_url 填上述入口地址（同源反代 /api）。
+
+{{- if .Values.mysql.enabled }}
+MySQL 已启用（DB_HOST={{ include "manage.fullname" . }}-mysql）。
+{{- end }}
+{{- if .Values.clickhouse.enabled }}
+ClickHouse 已启用（CLICKHOUSE_URL=http://{{ include "manage.fullname" . }}-clickhouse:8123）。
+{{- end }}

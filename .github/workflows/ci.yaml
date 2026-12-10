@@ -1,0 +1,137 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["chart-v*"]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # 脚本兼容性：ubuntu 双版本。bash 3.2 基线不在 CI 跑（macOS runner 计费 10x，
+  # 私有仓库费时）——需要时在本机跑 bash scripts/ci/selftest.sh 即同环境。
+  # selftest.sh 覆盖 bash -n / shellcheck / 错误路径 / stdout-stderr 纪律。
+  scripts-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 脚本自测
+        run: bash scripts/ci/selftest.sh
+
+  # install-agent.sh 多发行版真实安装 E2E：rpm 系（rockylinux 代表
+  # OpenCloudOS/CentOS）+ deb 系（ubuntu/debian）。容器无 systemd，用 shim 断言。
+  install-agent-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        container: [rockylinux:9, ubuntu:22.04, debian:12]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.container }}
+    steps:
+      - name: 预装 git/curl（Actions runner 需 git）
+        run: |
+          if command -v dnf >/dev/null 2>&1; then
+            # rocky 自带 curl-minimal（file:// 可用），装全量 curl 会与其冲突
+            dnf install -y git && dnf clean all
+          else
+            apt-get update -qq && apt-get install -y -qq git curl
+          fi
+      - uses: actions/checkout@v7
+      - name: install-agent E2E
+        run: bash scripts/ci/install-agent-e2e.sh
+
+  lint-chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: latest
+      - name: 同步配置副本
+        run: ./scripts/sync-k8s-configs.sh
+      - name: helm lint
+        run: helm lint k8s/manage
+      - name: helm template 冒烟（基线 / full / existingSecret / 网关）
+        run: |
+          set -euo pipefail
+          V="--set secrets.authJwtSecret=j --set secrets.adminInitialPassword=p --set secrets.agentRegisterToken=t"
+          helm template manage k8s/manage $V > /tmp/base.yaml
+          helm template manage k8s/manage $V \
+            --set mysql.enabled=true --set secrets.mysqlRootPassword=x \
+            --set clickhouse.enabled=true > /tmp/full.yaml
+          helm template manage k8s/manage --set existingSecret=s > /tmp/ext.yaml
+          helm template manage k8s/manage $V \
+            --set service.agentTcp.enabled=true --set service.legacyTrpc.enabled=true > /tmp/gw.yaml
+          grep -q "kind: StatefulSet" /tmp/full.yaml
+          grep -q "CLICKHOUSE_URL" /tmp/full.yaml
+          ! grep -q "kind: Secret" /tmp/ext.yaml
+          grep -q "name: manage-agent-tcp" /tmp/gw.yaml
+          grep -q "helm.sh/hook: test" /tmp/base.yaml
+          echo "template smoke OK"
+
+  validate-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: docker compose config（默认 + mysql + clickhouse profile）
+        run: |
+          cd docker
+          cp .env.example .env.ci
+          sed -i 's/^AUTH_JWT_SECRET=$/AUTH_JWT_SECRET=ci/;
+                  s/^ADMIN_INITIAL_PASSWORD=$/ADMIN_INITIAL_PASSWORD=ci/;
+                  s/^AGENT_REGISTER_TOKEN=$/AGENT_REGISTER_TOKEN=ci/;
+                  s/^MYSQL_ROOT_PASSWORD=$/MYSQL_ROOT_PASSWORD=ci/' .env.ci
+          docker compose --env-file .env.ci config > /dev/null
+          docker compose --env-file .env.ci --profile mysql config > /dev/null
+          docker compose --env-file .env.ci --profile clickhouse config > /dev/null
+          rm .env.ci
+
+  website-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+        working-directory: website
+      - run: npm run build
+        working-directory: website
+      - name: 空壳页面守卫（防空 SSR 回归）
+        run: |
+          python3 - <<'EOF'
+          import glob, os
+          pages = glob.glob('website/docs/.vuepress/dist/**/*.html', recursive=True)
+          bad = [f for f in pages if '404' not in f and os.path.getsize(f) < 2500]
+          assert not bad, f'疑似空壳页面: {bad}'
+          print(f'page guard OK ({len(pages)} pages)')
+          EOF
+
+  publish-chart:
+    # chart-v* tag 触发：打包并推送 chart 到 ghcr.io/tuxbuddy/charts/manage
+    if: startsWith(github.ref, 'refs/tags/chart-v')
+    needs: [lint-chart]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: latest
+      - run: ./scripts/sync-k8s-configs.sh
+      - name: 打包并推送 OCI chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm registry login ghcr.io -u "${GITHUB_ACTOR}" -p "${GH_TOKEN}"
+          helm package k8s/manage
+          helm push manage-*.tgz oci://ghcr.io/tuxbuddy/charts
