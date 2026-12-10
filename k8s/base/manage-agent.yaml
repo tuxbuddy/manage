@@ -81,6 +81,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # 主机资产采集要读宿主机的 /etc/passwd、/proc/1/mounts、/sys/bus/pci/devices；
+            # 宿主 / 已挂到 /host，这里告知 agent 前缀，避免上报成 Pod 自己的账号与 overlay 盘。
+            - name: OCM_HOST_ROOT
+              value: /host
             # /opt/ocm-agent/bin 是 initContainer 生成的宿主机工具包装脚本
             - name: PATH
               value: "/opt/ocm-agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
