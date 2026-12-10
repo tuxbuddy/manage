@@ -47,7 +47,7 @@ data:
       timeout_sec: 120
       max_tool_hops: 8
     integration:
-      manager_base_url: ""   # 管控面集成（ocm_* 工具）；为空=关闭
+      manager_base_url: ""   # 管控面集成（manage_* 工具）；为空=关闭
       manager_token: ""
       diaglite_base_url: ""
       diagagent_base_url: ""
@@ -113,6 +113,12 @@ spec:
                   key: LLM_API_KEY
             - name: LLM_MODEL
               value: cec-ds-flash
+            # 知识库向量化：网关上的 qwen3-emb（4096 维）。留空 = 只走 BM25。
+            # BaseURL/APIKey 默认复用 LLM_BASE_URL / LLM_API_KEY（同一网关）。
+            - name: EMBEDDING_MODEL
+              value: qwen3-emb
+            - name: EMBEDDING_TIMEOUT_SEC
+              value: "20"
             # 模型在控制台里的展示标识（缺省名字是 "default"）
             - name: LLM_NAME
               value: cec-ds-flash
@@ -129,7 +135,7 @@ spec:
                 secretKeyRef:
                   name: manage-secrets
                   key: LLM_EXTRA_YAML
-            # 管控面集成：配置后助手获得 ocm_* 工具（查主机/IP/软件包/指标）。
+            # 管控面集成：配置后助手获得 manage_* 工具（查主机/IP/软件包/指标）。
             # MANAGER_TOKEN 留空 = 转发当前登录用户的 JWT，按用户权限取数。
             - name: MANAGER_BASE_URL
               value: http://manage-service.manage.svc.cluster.local:18080
