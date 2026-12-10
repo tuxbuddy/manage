@@ -8,6 +8,28 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 21:25 用干净树 + SHA ldflags 重建 manage-service，`/version` 恢复可辨识**
+>
+> 先与并行会话确认（`mvs_d0f9864e`，动 org/plugin/ops 的那条线）：「已不影响，按你的方案用干净 HEAD 重建即可」。
+> 对方同时纠正了我的一个前提判断：`enforceAllowlist` 已在 HEAD，干净树重建**不会**丢白名单准入。
+>
+> 做法与理由：
+>
+> - 用 `git archive HEAD`（= `a3724e0`）取干净树再构建，**不碰工作区**——那里有另一条工作流的
+>   未提交改动（README / bootstrap / plugindata / legacytrpc / go.mod），不该进 43 的镜像；
+> - 候选镜像先打独立 tag `manage-service:k3s43-sha`，确认前不占用线上 `:k3s43`，避免又一次无声覆盖；
+> - 确认后 `docker tag` 转正 → `import-images.sh` 灌三节点 → `rollout restart`。
+>
+> **43 实测**：`/version` = `{"version":"a3724e0","build_time":"2026-12-10T13:10:29Z",
+> "git_commit":"a3724e02d1e4…"}`（此前是 `dev` / unknown）。白名单准入仍在新构建里：
+> `git show HEAD:internal/app/agent/service.go` 有 `enforceAllowlist` 且注册路径第 172 行调用；
+> 当前白名单为空（不限制注册），探针 agent 注册成功（id 270）后已删除。
+>
+> 回归：t1–t14 **575 项全绿**（62+70+51+67+78+87+26+45+36+53），在新构建上复跑。
+>
+> **教训**：镜像 tag 共享时，每次部署后必须核对 `/version` 是否为自己的 commit；
+> 想验证新构建又不影响线上，先用独立 tag + 确认再转正，别直接覆盖 `:k3s43`。
+
 > **2026-12-10 21:15 事故复盘：t14 遗留白名单条目锁死全局注册；同期线上服务被换成 dev 构建**
 >
 > 跑全量回归时 t4/t6/t7/t8/t13 集体失败，症状都是「agent 未创建 → 后续 id 为 0」。
@@ -24,7 +46,10 @@
 >    批量导入创建出来的仓库 id，导致项目删不掉、又没检查返回值——这才是残留的原因。
 >
 > **同期发现：线上服务不是我的构建**。`/version` 变成 `dev`（build_time/commit 均 unknown），
-> 说明有人用未打 ldflags 的方式重建并覆盖了镜像（并发会话在做白名单准入这块，改动还没提交）。
+> 说明有人用未打 ldflags 的方式重建并覆盖了镜像。
+> **更正（21:20）**：我先前判断「白名单准入是并发会话的未提交改动」是错的——`enforceAllowlist`
+> 已在 HEAD（`94b4e89`）里且在注册路径被调用；未提交的是另一条工作流（bootstrap / plugindata /
+> legacytrpc / go.mod 那批）。归属由并行会话确认：那条线只动 org/plugin/ops，白名单准入的提交作者另查。
 > 逐个验证我这几轮的修复仍在生效：单查统计 `{package_count:1, content_bytes:64}`、
 > 包 `origin=upload`、`created_at=1796907810` —— 都在，说明对方构建自带了 main 上的提交。
 >
@@ -1291,4 +1316,20 @@ manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个
    报 `FRONTEND: unbound variable`。跑发布脚本加 `LC_ALL=C`。
 3. 镜像 tag 固定（`:k3s43`）+ `imagePullPolicy: Never`，所以导入新镜像后必须 `deploy.sh restart`；
    只 `apply` 不会让 Pod 换镜像。
+
+
+## 2026-12-10 集群外节点 agent 全量升级（0.1.1 → 0.2.0）
+
+18 台「集群外」节点实测都是 **7 个 k8s 集群里的 DaemonSet**（ns `manage`、ds `manage-agent`），不是 systemd。
+做法：镜像加 `ocm-agent -> manage-agent` 兼容软链 → 逐节点灌镜像（containerd 用 `ctr import`，C6 是 docker 运行时用
+`docker load`）→ 缺 `plugin_socket` 的集群补上 `/opt/ocm-agent/var/chan.sock` → `rollout restart ds/manage-agent`。
+
+完成：`10.44.60.16`(4)、`10.60.226.15`(6)、`10.60.226.114`(1)、`10.44.60.92`(3)、`10.60.226.21`(4)、`10.44.60.88`(4)，
+加 k3s43(3)，共 25 个 agent 到 0.2.0，全部 `1/1 Running`，agent_id 未变（抽查 14/15/16、7/10）。
+
+未完成：C5(`10.44.60.130`) 四台根本没有 agent 在跑（最后心跳 2026-12-09 06:45）；`10.60.226.103` 所属 master
+`10.60.226.100` 密码被拒；`10.44.55.38` 公钥装不进去。详见 `docs/agent-fleet-upgrade.md` 第 7 节。
+
+踩坑：① `ctr images import` 不认 gzip，要先 `gunzip -c | ctr import -`；② 写 authorized_keys 时把 `$PUBKEY`
+放在单引号里导致落盘成字面量，表现为「密码能登、公钥进不去」；③ 各集群 tag 都是 `:k3s43` 但内容已不同，下次应换版本号。
 
