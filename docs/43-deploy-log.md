@@ -8,6 +8,54 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 13:40 主机资产四类（用户 / 网卡 / PCI / 磁盘）——B 类最后一块**：原版主机详情有这四个页签，
+> 新版一直没有。根因不在控制台：agent 的清单上报只有「软件包 / 补丁 / 插件 / 内核参数」四类，
+> 这四类资产从来没采过（sysinfo-collector 插件里有类似采集，但该插件在 43 上没跑，plugin-data 表是空的）。
+>
+> **链路**：agent 采集 → `Inventory` 载荷新增 `users/nics/disks/pci` → 控制面 4 张表
+> （`instance_users` / `instance_nics` / `instance_disks` / `instance_pci`，一个事务内整表替换）
+> → `InventoryView` 下发 → 主机详情四块卡片 + 锚点。
+>
+> | 仓库 | 提交 | 内容 |
+> | --- | --- | --- |
+> | manage-agent | `cc0ac41` | 新增 `internal/httpreport/inventory_assets.go`（纯标准库采集）并接入清单上报 |
+> | manage-agent | `1f6ae9a` | 改读宿主根 `OCM_HOST_ROOT`、PCI sysfs 兜底、过滤容器挂载噪声 |
+> | manage-service | `f3d1794` | 四张资产表 + `ReplaceAssets` + 载荷/视图 + 集成测试 |
+> | manage-frontend | `9cc7f70` / `5b4cc34` | 详情页四个区块与说明文案 |
+> | manage-deploy-k3s43 | `88d93cf` | DaemonSet 增加 `OCM_HOST_ROOT=/host` |
+>
+> **踩到的两个坑（都已修）**
+>
+> 1. **采到的是 Pod 自己的数据，不是宿主机。** 第一版按容器内绝对路径读，43 实测上报
+>    27 个 alpine 账号（shell 全是 `/bin/ash`）、根盘是 `overlay`、PCI 为空，全是 Pod 的。
+>    DaemonSet 本来就把宿主 `/` 挂在 `/host` 且开了 hostNetwork/hostPID，只是采集没用上。
+>    现在 `/etc/passwd`、`/etc/group` 走宿主根；挂载表读 **`/proc/1/mounts`** ——
+>    `/proc/mounts` 是 `/proc/self/mounts` 的软链，无论通过 `/host/proc` 打开，反映的都是
+>    **读取进程**所在挂载命名空间，所以 `/host/proc/mounts` 拿到的仍容器的；hostPID 下 `/proc/1`
+>    才是宿主 init。statfs 也改用量宿主路径。
+> 2. **磁盘被容器噪声挤满。** 宿主机 `/proc/1/mounts` 里有几十条 containerd overlay/tmpfs 与
+>    kubelet 的 Pod 卷 bind，第一版直接命中 100 条上限，真实数据盘被挤出视野。现在过滤伪文件系统
+>    与 `/var/lib/k3s|kubelet|rancher`、`/run/k3s`、`/snap` 前缀。
+>
+> **43 实测（`/version` = `f3d1794`，agent `1f6ae9a`）**
+>
+> - 三台节点：用户 **32**、网卡 **78/55/50**（hostNetwork，含 cali* veth）、磁盘 **3**、PCI **22**。
+> - 磁盘：`/dev/mapper/k3sguest-ubuntu--lv` ext4 292 GiB（42% 已用）、`/dev/vda2` /`/boot`、
+>   `/dev/vda1` `/boot/efi`。
+> - PCI：`00:00.0 Bridge / Red Hat (QEMU) [1b36:0008]` 等 22 条（镜像无 lspci，走 sysfs 兜底）。
+> - 页面：主机详情锚点出现「用户 / 网卡 / PCI / 磁盘」，四张表有真实行；空态文案区分
+>   「agent 未上报」与「lspci 与 /sys/bus/pci 都取不到」。
+> - 单测：agent `TestParsePasswd`（畸形 passwd 行）、`TestShouldSkipMount`（容器挂载过滤）；
+>   service `TestInventoryAssetsRoundTrip`（上报→读回、整表替换、老 agent 不带字段时清空）。
+>
+> **仍然受限 / 未做**
+>
+> - 「最近登录」恒为「未知」：agent 镜像里没有 lastlog/lastlog2，容器内也 exec 不到宿主命令；
+>   想补需要按 lastlog 二进制格式读宿主 `/var/log/lastlog`（32/64 位记录长度不同），风险高未做。
+> - **相邻缺陷（本轮未修）**：主机详情「软件包」在新版恒为 0 —— 同一个原因，
+>   agent 在容器里跑 `dpkg-query`/`rpm -qa`，容器里没有这些命令；要修得读宿主
+>   `/var/lib/dpkg/status` 或 `/var/lib/rpm`，是另一件事。
+
 > **2026-12-10 12:40 仓库节点补「节点组件版本 / 最近心跳」+ 状态词表修复**：按约定先补这两列
 > （数据本就在库里，只是列表没展示），顺手挖出一个连带缺陷。
 >
