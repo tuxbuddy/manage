@@ -8,6 +8,31 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 17:25 修复「详情页概览显示软件包 0 / 尚未发布」**
+>
+> `manage-service 798a306`。A/B 清单的第 5、6 项本轮先做了可行性结论（见下），
+> 转而修掉深测中撞到的一个真缺陷。
+>
+> **问题**：仓库列表里同一个仓库显示「软件包 1、内容大小 128 B」，点进详情页概览却是
+> 「软件包 0、当前发布 尚未发布」。根因：`List` 用 `RepositoryStatsRepository` 聚合了
+> 包数量/内容大小/最近同步/当前发布版本，而单查 `Get` 只回来源数——**同一个 View 两种口径**。
+>
+> **改动**：抽出 `enrichStats(ctx, views)`，列表与单查共用；`Get` 补齐四项统计。
+>
+> **43 实测**（`/version` = `798a306`）：上传 1 个 128 B 的包后，
+> 单查 `{package_count: 1, content_bytes: 128}`、列表同样 `{1, 128}`（修复前单查是 0/0）。
+> 测试仓库已删除，项目仓库回到 0。单测在 `TestListPackagesExposesOrigin` 里比对单查与列表一致。
+> 浏览器会话在此期间过期，页面侧未复验；页面读的就是这个接口字段。
+>
+> **第 5、6 项的可行性结论（本轮不做，非技术债而是缺能力）**
+>
+> - 「发布版本 / 签名」（包级）：库里签名只在 **revision** 上（`Signed` / `SigningKeyID`），
+>   包与 revision 之间没有映射表（一个包可以同时存在于多个 revision），也没有 rpm/deb 包头解析。
+>   硬加两列只能造假数据。
+> - 节点「架构 / 磁盘已用-总量 / 实际占用」：需要 repository-node worker 上报，
+>   而**该 worker 不在本工作区**（全仓 grep 不到任何发送 `/api/v1/repository-node/heartbeat` 的代码），
+>   控制面单方面加列只会永远显示 `-`。
+
 > **2026-12-10 17:05 剩余 A/B 第四项：软件包「入库时间」（B 类，加字段）**
 >
 > `manage-service cbcfbe4` + `manage-frontend 1e12584`。原版软件包列表有「入库时间」，
