@@ -28,15 +28,16 @@ echo "== 1/6 交叉编译（linux/arm64）"
 cd "$SERVICE"
 FULL="$(git rev-parse HEAD)"
 echo "   HEAD: $commit"
-# 必须注入版本信息：不注入时二进制自报 version=dev，/version 就永远无法分辨是哪个提交
-# （ai-service 的发布脚本一直带着 -ldflags，service 这条漏了）。
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
-  go build -buildvcs=false -trimpath \
-  -ldflags "-s -w \
-    -X github.com/oekit/core/version.Version=$commit \
-    -X github.com/oekit/core/version.BuildCommit=$FULL \
-    -X github.com/oekit/core/version.BuildTime=$build_date" \
-  -o "$ROOT/service-dist/server" ./cmd/server
+# 版本注入的唯一来源是 manage-service/Makefile：脚本只传变量、不重复写 -ldflags，
+# 这样「手工 make build」和「发布脚本」产物口径完全一致，谁都不会漏注入。
+GOTOOLCHAIN=local make build-linux-arm64 \
+  OUT="$ROOT/service-dist/server" \
+  VERSION="$commit" \
+  BUILD_COMMIT="$FULL" \
+  BUILD_TIME="$build_date"
+# 产物必须带 commit，否则宁可发布失败也不要发出一个 /version=dev 的镜像。
+make verify-version OUT="$ROOT/service-dist/server" \
+  VERSION="$commit" BUILD_COMMIT="$FULL"
 echo "   完成：service-dist/server（$(du -h "$ROOT/service-dist/server" | cut -f1)）"
 
 echo "== 2/6 构建 arm64 镜像"
