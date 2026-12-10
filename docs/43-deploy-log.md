@@ -8,6 +8,61 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 21:15 事故复盘：t14 遗留白名单条目锁死全局注册；同期线上服务被换成 dev 构建**
+>
+> 跑全量回归时 t4/t6/t7/t8/t13 集体失败，症状都是「agent 未创建 → 后续 id 为 0」。
+> 排查结论与处置如下（**根因是我的测试数据没清干净，不是产品缺陷**）：
+>
+> 1. **t14 造的垃圾白名单条目没删**（`not-a-pattern-xxx` × 3），而白名单匹配是
+>    `dao.NewAllowlistRepository().ListAll()` —— **全局跨项目**的；只要库里有任意条目，
+>    不匹配的注册一律 403 `agent is not in the registration allowlist`。于是所有新 agent
+>    （包括其它测试套件）都注册不上。
+>    处置：删掉 3 条条目 + 3 个残留临时项目；t14 的清理逻辑改成
+>    「先删白名单 → 按项目重列并删仓库/节点 → 删项目 → **复查项目确实不在**」，
+>    Z 用例从「记录」升级为断言。修完后 t4/t6/t7/t8/t13 重跑全绿。
+> 2. **删除项目返回 409 是正确行为**：`project still has repositories`。之前 t14 漏跟踪
+>    批量导入创建出来的仓库 id，导致项目删不掉、又没检查返回值——这才是残留的原因。
+>
+> **同期发现：线上服务不是我的构建**。`/version` 变成 `dev`（build_time/commit 均 unknown），
+> 说明有人用未打 ldflags 的方式重建并覆盖了镜像（并发会话在做白名单准入这块，改动还没提交）。
+> 逐个验证我这几轮的修复仍在生效：单查统计 `{package_count:1, content_bytes:64}`、
+> 包 `origin=upload`、`created_at=1796907810` —— 都在，说明对方构建自带了 main 上的提交。
+>
+> **给白名单功能的建议（属并发会话的在途改动，我只记录不改）**
+>
+> - 匹配范围应**按项目**收敛，全局 `ListAll` 会让 A 项目的条目影响 B 项目的准入；
+> - pattern 需要做格式校验（当前任意字符串都能存），否则一条手误就能锁死整个环境的注册；
+> - 建议对「列表为空」与「有列表但都不匹配」给出不同文案，便于运维判断是没配置还是被拒。
+>
+> **t14 结果**：53/53 全绿（对抗输入无一穿透：间隔 0/负数、乱码 GPG、非法 kind、非 http(s) URL、
+> 越界分片、缺分片完成、重复完成、跨项目预检、批量空名称等；幂等删除按 REST 语义保留）。
+
+> **2026-12-10 20:55 新增 t14 仓库运维域深测（53 项）：对抗输入全过，另发现两处「存了不用」**
+>
+> 换域深测，覆盖 RepositoryOps 背后的接口面：定时同步、GPG 密钥、隔离区、预检、安装源、
+> 注册白名单、批量导入、分片上传、revision GC、清单/分发导出、上游源。打法是对每个接口灌
+> 对抗输入，断言「该拒的必须拒、拒绝时不能是 500、成功了要真落库」。临时项目/仓库/节点用完即删。
+>
+> **结论：校验面是扎实的，53/53 全绿，没有 500、没有越权通过。**
+> 已正确拒绝的包括：间隔 0/负数、空报文与乱码 GPG 密钥、缺名称、非法 kind 的节点、
+> 非 http(s) 的安装源与上游源、越界分片索引、缺分片时完成、重复完成、隔离/解除隔离/删除
+> 不存在的包、对不存在仓库预检与暂停、批量导入空名称条目（走 failures[]）等。
+> 幂等删除（安装源/白名单/上游源不存在时回 success）按 REST 语义保留。
+>
+> **本轮发现（未修，需要产品决策）**
+>
+> 1. **注册白名单只存不校验**：全仓 `CreateAllowlist` / `ListAllowlist` / `DeleteAllowlist`
+>    三个方法之外**没有任何引用**，接入令牌注册路径完全不受它约束。运维在「注册白名单」页加了
+>    条目会以为已经限制了准入，实际一点作用没有。要修得先定义 pattern 语义（IP / CIDR / 主机名？）
+>    以及闸口放在哪一步（enroll 还是 register），属于产品口径问题，不擅自改。
+> 2. **分片上传接受空分片与重复分片**（都回 200）。最终校验在于 complete 的分片齐全性，
+>    影响有限，记录备查。
+>
+> 另：`GET /sync-schedule` 未配置时回 404，前端 `loadSchedule` 显式 catch 后保持默认，
+> 属既定语义，不算缺陷。
+>
+> 新增 `.deeptest/t14_ops_extras.py`（53 项）并并入 `.deeptest/run-all.sh`。
+
 > **2026-12-10 17:40 新增 t13 主机资产深测（36 项）并修掉「资产字段不截断」**
 >
 > 主机资产四类上线后一直没有自动化护栏，这轮补上 `.deeptest/t13_host_assets.py`：
@@ -1205,3 +1260,35 @@ manage-service 单独注入 `AI_*` 环境变量，复用 ai-service 的同一个
   `aureport -k --start recent` 的 key 汇总。不要再写成 `aureport --summary -k`（会报
   `Unimplemented option`），也不要写成 `ausearch | tail || aureport`（管道退出码取自 tail，
   回退分支永远进不去）。
+
+## 2026-12-10 全量更新：协议层自研化 + `ocm-agent` → `manage-agent` 改名后的整体发布
+
+背景：`manage-service` / `manage-agent` 原先直接依赖 GPL-2.0 的 `gitee.com/OpenCloudOS/ocmanager` 模块
+（帧协议、任务/指标 protobuf）。已改为仓内自有实现：帧编解码在 `manage-service/internal/protocol`、
+`manage-agent/internal/protocol`，protobuf 契约与生成代码在 `manage-agent/plugins/protocol`（字段号保持不变，
+线上字节兼容）。运行时标识统一为 `manage-agent`（二进制、`/opt/manage-agent`、`manage-agent.service`）。
+
+本次发布内容：
+
+- 四个镜像按 arm64 全量重建并逐节点离线导入：`manage-service`（commit a3724e0）、`manage-frontend`
+  （入口 `assets/index-4b8ff118.js`）、`manage-agent`（0.2.0）、`ai-service`（0.1.0+3e4df0f）。
+- agent 宿主路径迁移：DaemonSet 新增 `migrate-legacy-state` initContainer，幂等把 `/opt/ocm-agent` 的
+  `data/http-agent-state.json`、`bin`、`var`、`plugin-conf` 复制到 `/opt/manage-agent`。迁移后三节点仍是
+  原 `agent_id`(1/2/3)，控制面无重复节点（22 个 agent / 22 个去重主机名）；旧目录保留可回滚。
+- tRPC 前缀 `/trpc.ocmanager.*` → `/trpc.manage.*`：服务端路由表与前端调用同步切换。旧前缀现在返回 404，
+  浏览器里缓存的旧控制台需要刷新到新版本。
+- 命令助手的审计 key **保持** `ocm_time_change` / `ocm_file_change`：各节点 `/etc/audit/rules.d/ocm.rules`
+  已按这两个 key 落地，改成 `manage_*` 会让 `ausearch -k` 查不到事件。
+
+踩坑记录：
+
+1. **frontend-guard 会把旧镜像灌回线上**。`com.tuxbuddy.frontend-guard`（launchd，每 60s 对拍入口 hash）在
+   镜像重建后判定「漂移」，用 `.deploy-state/frontend-image.tgz` 把旧镜像重新 load + 导入 + 重启，日志是
+   `RECOVERED live=assets/index-9f5a51f8.js`，表现为「发布成功但线上还是旧产物」。全量发布前先
+   `launchctl bootout gui/$(id -u)/com.tuxbuddy.{frontend,ai}-guard`，发布完再 `bootstrap`，并用
+   `scripts/release-frontend.sh` / `scripts/release-ai-service.sh` 刷新基线（两个脚本会写 release.json 与镜像备份）。
+2. **macOS bash 3.2 + `LANG=C.UTF-8` 会切错变量名**：脚本里 `echo "…（$FRONTEND）"` 的全角括号被并入变量名，
+   报 `FRONTEND: unbound variable`。跑发布脚本加 `LC_ALL=C`。
+3. 镜像 tag 固定（`:k3s43`）+ `imagePullPolicy: Never`，所以导入新镜像后必须 `deploy.sh restart`；
+   只 `apply` 不会让 Pod 换镜像。
+
