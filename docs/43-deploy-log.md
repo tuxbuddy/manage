@@ -8,6 +8,32 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 17:40 新增 t13 主机资产深测（36 项）并修掉「资产字段不截断」**
+>
+> 主机资产四类上线后一直没有自动化护栏，这轮补上 `.deeptest/t13_host_assets.py`：
+> 用一次性注册令牌造假 agent（`X-Register-Token` 注册 → 项目内 `X-Agent-Token` 上报），
+> 覆盖上报读回、整表替换、脏数据清洗、鉴权越权、幂等与批量边界，用完即删。
+>
+> **深测发现的真缺陷（已修，`manage-service a3724e0`）**
+>
+> 控制面直接用上报值入库，不做长度收敛：300 字符的用户名、301 字符的挂载点原样进库。
+> SQLite 不校验 varchar 所以看不见，换 MySQL 会整条 INSERT 失败，**该节点本轮四类资产整体丢失**
+> ——与之前插件快照写回是同一类问题。修复：
+>
+> - `truncateRunes` 按字符截断到列宽（用户 name/group 128、uid/gid 32、home/shell/last_login 255；
+>   网卡 name 128、mac 64、state 16；磁盘 mount_point/device 255、filesystem 64；PCI slot 64、type 128、vendor 255）；
+> - `capInventoryRows` 单类上限 5000 条，防止异常 agent 用超大数组撑爆库。
+>
+> **43 实测**（`/version` = `a3724e0`）：t13 **36/36 全绿**。其中值得记的几条：
+> 二次上报只带 1 块盘时旧盘消失、缺省段落清空；空姓名用户/空名网卡/空挂载点/空 PCI 被丢弃；
+> 300 字符用户名读回 128、301 字符挂载点读回 255；200 条磁盘、500 条用户全部入库；
+> 连续两次相同上报不翻倍；非项目成员读资产被拒、blocked agent 上报被鉴权层拦下。
+>
+> **两处断言修正（是我的脚本预期错，不是产品缺陷）**：重复用户名上报本来就该存 2 条；
+> 不存在/被 block 的 agent 会先在令牌校验处返回 401，语义合理（只要不是 500 或写入成功）。
+>
+> 另新增 `.deeptest/run-all.sh`：一次跑 t1–t8 + t13，末尾汇总 pass/fail。
+
 > **2026-12-10 17:25 修复「详情页概览显示软件包 0 / 尚未发布」**
 >
 > `manage-service 798a306`。A/B 清单的第 5、6 项本轮先做了可行性结论（见下），
