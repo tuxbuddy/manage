@@ -8,6 +8,37 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 22:10 版本注入下沉到 Makefile：任何 `make build` 都自带 commit，不再依赖脚本纪律**
+>
+> `manage-service 762a329` + `manage-deploy-k3s43 90f7268`。
+>
+> 昨天那次的教训是「谁绕过发布脚本谁就丢版本」，光靠纪律不成立。这轮把注入点搬到构建系统的默认路径：
+>
+> - `manage-service/Makefile` 默认从 git 推导 `VERSION`(短 SHA) / `BUILD_COMMIT`(全长 SHA) /
+>   `BUILD_TIME`(UTC)，合成 `BUILD_LDFLAGS`；`build` / `run` / `dev` 全部带上；
+> - 新增 `build-linux-arm64` / `build-linux-amd64`，`OUT` 可覆盖（发布脚本据此直出 `service-dist/server`）；
+> - 新增 **`verify-version`**：grep 产物里的全长 commit，缺失即非零退出。**版本注入被丢掉会在构建阶段失败**，
+>   而不是等上线后发现 `/version=dev`；
+> - `scripts/release-service.sh` 不再自己写一份 `-ldflags`，改为调用 `make build-linux-arm64`
+>   并在编译后立刻 `make verify-version`——一份来源，两处不打架。
+>
+> **验证（构建阶段，未触发线上发布）**
+>
+> - `make build` / `make build-linux-arm64 OUT=/tmp/svc-test/server` → 产物含
+>   `a3724e02d1e4…`，`file` 显示 `ELF 64-bit ARM aarch64`；
+> - 正向 `make verify-version` → `✓ version=762a329 commit=762a32949a2a…`；
+> - 负向（喂一个不存在的 commit）→ `exit 2` + `✗ 未注入 commit deadbeef…`，如预期拦下。
+>
+> 线上的 `/version` 仍是 `a3724e0`（与守卫基线一致）；`762a329` 只改构建脚本，
+> 下次走发布脚本时会自然带出。**没有用发布脚本做端到端发布**，因为工作区里还有另一条工作流的
+> 21 个未提交文件（bootstrap / plugindata / legacytrpc / go.mod），脚本从工作区编译会把它们带上。
+>
+> **顺带发现（未改，属另一条在途工作）**：`manage-agent` 的版本注入曾是错的——镜像构建用了
+> `-X github.com/oekit/core/version.Version`，而 agent 读的是
+> `github.com/tuxbuddy/manage-agent/internal/version`，所以控制台「Agent 版本」显示 `dev`。
+> 该仓当前正在把 `cmd/ocm-agent` 改名为 `cmd/manage-agent`（未提交，145 个改动），
+> 我没碰，建议由那条工作流把 `Makefile` 的 `build-linux-arm64` 一并补上并提交。
+
 > **2026-12-10 21:25 追到 `/version=dev` 的真根因：发布脚本没带 ldflags + 守卫按基线回滚**
 >
 > 上一段的「用干净树重建」部署后 `/version` 又变回 `dev`，且 ReplicaSet 每 1~2 分钟就换一个。
