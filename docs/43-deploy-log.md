@@ -8,6 +8,50 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 23:12 协议重构落库并按新脚本发布；守卫改为只告警**
+>
+> 两个决定来自张易（截图式确认）：① 那 17 个未提交文件由我提交并发布；② 守卫改成只告警、不回滚。
+>
+> **一、17 个文件是什么（先摸清再提交）**
+>
+> 不是半成品，是一次重构：新增 `internal/protocol/`（`protocol.go` + `codec.go`，12 字节帧头
+> magic/length/type/ver/seqid + 变长 payload），把原来依赖 `gitee.com/OpenCloudOS/ocmanager/tms/pkg`
+> 的二进制帧契约收进本仓；`tcp/{bridge,gateway,large_data,metrics}.go`、`plugindata/decode.go`、
+> `repository/access.go` 等只是 1~2 行的 import/符号切换；`go.mod` 去掉 gitee 那份间接依赖、
+> 补上原先经它引入的 oekit/sqlite/compress 直接依赖；README/PARITY 同步前缀说明。
+>
+> 提交前独立复核：`go build ./...` 通过、`go vet`（protocol/tcp/plugindata）无输出、
+> `go test ./internal/...` **22 个包全绿**。提交 `ec73557`（manage-service，main 与部署分支已同步）。
+>
+> **二、按新脚本发布**（`release-service.sh`，现在是干净树构建）
+>
+> ```
+> HEAD: ec73557
+> 工作区有未提交改动 → 已忽略，按干净 HEAD 构建
+> ✓ version=ec73557 commit=ec7355797725…
+> 镜像 config: 3fec7934… → 导入三节点 → 重启 → 登录校验 200
+> 基线: pod_image_id=c7f6d1a4…
+> ```
+>
+> 这次发布同时验证了上一轮的两个修复：干净树构建（工作区后来又冒出 4 个新 WIP 文件，未进镜像）、
+> 全角括号与临时目录清理（脚本 exit 0，`.deploy-state` 无残留）。
+>
+> **三、`/version` 终于与内容一致**：`ec73557` + `build_time 15:11:08Z`，
+> 镜像即该提交的干净构建，不再有「标签 4b7ccd6、内容 HEAD+WIP」的问题。
+>
+> **四、守卫改为只告警**（`scripts/watch-service.sh`）
+>
+> 默认不再自动回滚：检测到 Pod imageID 与基线不一致时，写日志 + 桌面通知 + 累计
+> `service-guard.failures`，然后 `exit 1`；需要回滚必须显式 `--force`。
+> 原因就是 22:51 那次——自动回滚把并行会话合法的新部署顶掉了。
+> 已 `bash -n` 校验，launchd 每分钟跑的仍是同一脚本，无需重装。
+>
+> **五、顺手纠正一个我的错误**：推 `ec73557` 时我误给 `manage-service` 仓建了
+> `deploy-k3s43` 分支（该分支约定只属于部署仓），已远端删除。
+>
+> **回归**：t1 62/62、t4 67/67、t6 87/87（命令通道走协议层，重点验证）、t13 36/36；
+> `watch-service.sh --once` exit 0；`/trpc.manage.footstone.User/IdentifyAccount` → 200。
+
 > **2026-12-10 22:55 守卫基线把我的旧镜像钉住，回滚了别人的部署——已修正并对齐**
 >
 > 并行会话反馈：他们每次把 service 发到 `9caec13`（tRPC 前缀 ocmanager→manage），几分钟内 Pod 就被重启回

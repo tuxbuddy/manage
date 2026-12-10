@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# manage-service 守护：对拍 Pod imageID 与基线，被别的构建覆盖并重启后自动回滚。
+# manage-service 守护：对拍 Pod imageID 与基线。
+# 默认只告警（写日志 + 桌面通知 + 累计失败计数），**不自动回滚**——多会话并行部署时，
+# 按镜像自动回滚会把别人合法的新部署顶掉（2026-12-10 实际发生过）。
+# 需要真正回滚时显式跑 --force。
 # 用法：watch-service.sh [--once|--dry-run|--force]
 set -uo pipefail
 
@@ -80,6 +83,16 @@ fi
 log "DRIFT live=${LIVE_ID#sha256:} expected=${EXPECT_ID#sha256:} commit=$EXPECT_COMMIT"
 if [ "$DRY_RUN" -eq 1 ]; then
   log "dry-run: would reload backup image and restart deploy/manage-service"
+  exit 1
+fi
+
+# 只告警模式（默认）：记录漂移与失败计数，不碰线上；回滚必须显式 --force。
+if [ "$FORCE" -eq 0 ]; then
+  notify "manage-service 镜像漂移：live=${LIVE_ID#sha256:} expected=${EXPECT_ID#sha256:}（只告警，未回滚）"
+  PREV="$(cat "$FAIL_FILE" 2>/dev/null || echo 0)"
+  case "$PREV" in ""|*[!0-9]*) PREV=0 ;; esac
+  echo $((PREV + 1)) >"$FAIL_FILE" 2>/dev/null || true
+  log "ALERT only: drift detected, rollback skipped (run with --force to roll back)"
   exit 1
 fi
 
