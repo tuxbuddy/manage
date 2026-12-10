@@ -8,6 +8,37 @@
 `tuxbuddy/manage-frontend`（Vue3 + TDesign 控制台）、`tuxbuddy/ai-service`（AI 助手）、
 `tuxbuddy/manage-agent`（节点 agent）。本目录是 **43 环境的落地件**，上游 clone 保持原样未改。
 
+> **2026-12-10 22:55 守卫基线把我的旧镜像钉住，回滚了别人的部署——已修正并对齐**
+>
+> 并行会话反馈：他们每次把 service 发到 `9caec13`（tRPC 前缀 ocmanager→manage），几分钟内 Pod 就被重启回
+> `a3724e0`，`/trpc.manage` 再次 404。查 guard.log 确认是本机守护在回滚：
+>
+> ```
+> 22:51:08 [svc] DRIFT live=47ba3ec1… expected=e8721662… commit=a3724e0
+> 22:51:08 [svc] ROLLBACK start (image backup: yes)
+> ```
+>
+> **根因**：`scripts/watch-service.sh` 按 Pod `imageID` 与 `.deploy-state/service-release.json` 对拍，
+> 不一致即从 `service-image.tgz` 重导并重启。我 21:25 修 `/version=dev` 时把基线写成了
+> `a3724e0` 的 imageID，`.tgz` 也是那份旧镜像——于是之后任何人的部署都会被「拉回」旧版。
+> 这不是随机重启，是守护按我的错误基线在自愈。
+>
+> **处置**
+>
+> 1. 先 `launchctl bootout` 停掉 `com.tuxbuddy.service-guard`，避免构建期间被回滚；
+> 2. 用 `git archive HEAD`（HEAD=`4b7ccd6`）干净树 + `make build-linux-arm64` 重建
+>    （`version=4b7ccd6`、`commit=4b7ccd64bb79…`，构建期 `verify-version` 通过）；
+> 3. 导入三节点 → 重启 → 按脚本口径写基线并刷新 `service-image.tgz`；
+> 4. 重载守卫，连续多次 `ok commit=4b7ccd6`，90 秒观察 Pod 未再被重启。
+>
+> **43 实测**：`/version = 4b7ccd6`；`POST /trpc.manage.footstone.User/IdentifyAccount` → 200；
+> 旧前缀 `ocmanager` → 404（改名后预期）。之后并行会话又按发布脚本发了一次（image `bceccb8b…`），
+> 基线由脚本自己刷新、守卫 `ok`——说明「部署后必须刷新基线」这条链路已经通了。
+> 回归：t1 62/62、t13 36/36、t4 67/67（t4 首跑撞上发布瞬间 Pod 未就绪的 502，重跑通过）。
+>
+> **待决策**：守护目前是「按镜像自动回滚」，多会话并行部署时天然互相打架。建议改为**只告警不回滚**，
+> 已向并行会话提出，等他们定。
+
 > **2026-12-10 22:10 版本注入下沉到 Makefile：任何 `make build` 都自带 commit，不再依赖脚本纪律**
 >
 > `manage-service 762a329` + `manage-deploy-k3s43 90f7268`。
