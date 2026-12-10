@@ -54,6 +54,18 @@ $CAT_CA
   execute_commands: false      # 允许控制台下发自定义命令后改为 true
   command_poll_interval_sec: 5
   command_workers: 2
+
+  # 运维任务通道（控制台「运维任务」）：默认关闭，安装时用环境变量开启。
+  # 升级/重启/包安装需要同时打开对应 allow_* 开关（默认全部关闭，避免误操作宿主机）。
+  enable_ops: ${ENABLE_OPS:-false}
+  ops_poll_interval_sec: 10
+  allow_upgrade: false
+  allow_restart: false
+  allow_package_install: false
+  allow_plugin_management: ${ALLOW_PLUGIN_MANAGEMENT:-false}
+  plugin_socket: "$DEST_DIR/var/chan.sock"
+  enable_metrics: true
+  enable_inventory: ${ENABLE_INVENTORY:-false}
 EOF
 
 # 3) systemd
