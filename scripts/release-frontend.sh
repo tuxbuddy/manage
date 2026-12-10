@@ -56,7 +56,9 @@ IMAGES="$IMAGE" bash import-images.sh >/tmp/release-frontend-import.log 2>&1 || 
   exit 1
 }
 
-echo "== 5/6 重启并等待就绪（$NAMESPACE）"
+echo "== 5/6 应用清单并重启（$NAMESPACE）"
+# nginx.conf 走 ConfigMap（subPath 挂载，不热更新）：只重启 Pod 不够，必须先 apply。
+kubectl --context k3s43 -n "$NAMESPACE" apply -k k8s/base >/dev/null
 kubectl --context k3s43 -n "$NAMESPACE" rollout restart deploy/manage-frontend
 kubectl --context k3s43 -n "$NAMESPACE" rollout status deploy/manage-frontend --timeout=300s
 
@@ -70,6 +72,11 @@ case "$POD_IMAGE" in
 esac
 
 HOST="${HOST:-http://10.60.226.43:30896}"
+# Pod 刚起来时 NodePort 会短暂拒连，直接判定会把正常发布误报成失败。
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS --max-time 5 "$HOST/" >/dev/null 2>&1; then break; fi
+  sleep 3
+done
 LIVE="$(curl -fsS "$HOST/?t=$(date +%s)" | grep -o "assets/index-[A-Za-z0-9._-]*\.js" | head -1)"
 echo "   线上入口: $LIVE"
 if [ "$LIVE" != "$INDEX_JS" ]; then
