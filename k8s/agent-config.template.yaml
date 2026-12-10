@@ -55,6 +55,9 @@ control_plane:
   command_workers: 2
   command_work_dir: ""
   command_max_output_bytes: 262144
+  # 命令 chroot 到挂载进来的宿主机根执行：df / tail /var/log/... 看到的是宿主机，
+  # 而不是 agent 容器。留空则退回容器内执行（上游默认）。
+  command_host_root: "/host"
   enable_ops: true
   ops_poll_interval_sec: 10
   ops_apply_root: "/host"

@@ -1,8 +1,8 @@
 # manage-agent —— 43 集群适配镜像。
 #
-# 上游 manage-agent/Dockerfile 在 golang:1.25-alpine 里用 musl + CGO_ENABLED=1 编译
+# 上游 manage-agent/Dockerfile 在 golang:1.27-alpine 里用 musl + CGO_ENABLED=1 编译
 # （agent 依赖 SQLite，必须 cgo）。43 环境的节点拉不到任何镜像，所以本机先在
-# golang:1.25-alpine 容器里交叉产出静态二进制（-extldflags -static，跨 glibc/musl 通用），
+# golang:1.27-alpine 容器里交叉产出静态二进制（-extldflags -static，跨 glibc/musl 通用），
 # 再打成运行镜像，逐节点离线灌入 containerd。
 #
 # 构建：

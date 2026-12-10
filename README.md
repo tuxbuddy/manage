@@ -561,8 +561,8 @@ docker 本地 `.Id` 是 manifest list 摘要，与 containerd 记录的 config d
 
 | 上游做法 | 43 环境的问题 | 本套件做法 |
 | --- | --- | --- |
-| `FROM golang:1.26-alpine` 多阶段构建 | 本机 docker.io 拉 golang 基础镜像长时间停滞，构建卡死 | 本机直接交叉编译：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`（sqlite 驱动是纯 Go 的 glebarez/sqlite，不需要 cgo） |
-| agent 用 `CGO_ENABLED=1` + musl 编译（依赖 mattn/go-sqlite3） | 本机没有 linux/arm64 交叉 C 工具链 | 在 `golang:1.25-alpine` 容器里原生构建（容器本身就是 arm64），产出 `-extldflags -static` 静态二进制 |
+| `FROM golang:1.27-alpine` 多阶段构建 | 本机 docker.io 拉 golang 基础镜像长时间停滞，构建卡死 | 本机直接交叉编译：`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`（sqlite 驱动是纯 Go 的 glebarez/sqlite，不需要 cgo） |
+| agent 用 `CGO_ENABLED=1` + musl 编译（依赖 mattn/go-sqlite3） | 本机没有 linux/arm64 交叉 C 工具链 | 在 `golang:1.27-alpine` 容器里原生构建（容器本身就是 arm64），产出 `-extldflags -static` 静态二进制 |
 | `GOPROXY` 默认 proxy.golang.org | 本机 proxy.golang.org 不通；`direct` 回源 github.com 也会卡住 | manage-service 用 `GOPROXY=https://mirrors.aliyun.com/goproxy,direct`；agent 用 `https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct` |
 | 前端基础镜像 `opencloudos9-minimal` + `dnf install nginx` | arm64 可用性与 dnf 源可达性都未验证；其 `entrypoint.sh` 会 `cp` 覆盖 `k8s` 用 ConfigMap subPath 只读挂载的 `nginx.conf` | `nginx:alpine`（arm64 官方镜像）+ 镜像内置同一份 43 版 `manage-console.conf`；k8s 仍用 ConfigMap 覆盖 |
 | 上游已改为 Helm chart（`k8s/manage`，chart-v0.2.0） | chart 的主 Service 固定 ClusterIP、没有 NodePort 开关；本机无 helm；既有 PVC/Service 无 helm 归属标签，helm install 会拒绝接管（删 PVC 会丢 SQLite 数据） | 继续用本套件适配清单，把 chart 的配置/模板变化同步进来 |
@@ -610,7 +610,7 @@ docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
   -e GOTOOLCHAIN=local -e CGO_ENABLED=1 \
   -e GOPROXY='https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct' \
   -e GOSUMDB=sum.golang.google.cn \
-  docker.m.daocloud.io/library/golang:1.25-alpine \
+  docker.m.daocloud.io/library/golang:1.27-alpine \
   sh -c 'apk add --no-cache gcc musl-dev && go build -trimpath -tags osusergo,netgo \
     -ldflags "-s -w -extldflags -static -X gitee.com/OpenCloudOS/ocmanager/tms/pkg/version.Version=0.1.0" \
     -o /out/ocm-agent ./cmd/ocm-agent'
@@ -655,7 +655,7 @@ bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 
    现在统一用 `GOPROXY=https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct`。
    万一代理仍失败：`git clone https://gitee.com/OpenCloudOS/ocmanager.git` 后用 `replace` 指向本地路径。
 7. **agent 需要 cgo（mattn/go-sqlite3），本机没有 arm64 交叉 C 工具链**：
-   在 `golang:1.25-alpine` 容器里构建（容器本身就是 arm64），`-extldflags -static` 产出静态二进制，
+   在 `golang:1.27-alpine` 容器里构建（容器本身就是 arm64），`-extldflags -static` 产出静态二进制，
    同一份产物可跑在 glibc（Ubuntu 24.04 节点）与 musl 上。
 8. **容器里的 hostname 不是节点名**：agent 用 `os.Hostname()` 上报资产名，Pod 名会带 hash 后缀。
    解法是容器内 `unshare --uts` 新建 UTS 命名空间再 `hostname $NODE_NAME`（Downward API 取 `spec.nodeName`），
@@ -666,8 +666,8 @@ bash ../manage-deploy-k3s43/deploy.sh restart  # ⚠ 必须：镜像 tag 固定 
 10. **agent 的版本串注入路径不是 `oekit/core/version`**：它来自
    `gitee.com/OpenCloudOS/ocmanager/tms/pkg/version`（字段 `Version` / `Commit` / `BuildDate`），
    注错包路径时二进制照常构建、启动也照常，但日志与控制台永远显示 `dev (commit: unknown, built: unknown)`。
-   另外上游 `go.mod` 已要求 go1.26，而现成的 `golang:1.25-alpine` 构建器镜像升不动：
-   容器内加 `GOTOOLCHAIN=auto` 让 Go 自动拉对应工具链即可，不必重造构建镜像。
+   2026-12-09 起三个服务统一到 **go 1.27**（`go.mod` 的 `go` 指令），构建器镜像也随之换成
+   `golang:1.27-alpine`；镜像内加 `GOTOOLCHAIN=local` 就够，不再依赖自动拉工具链。
 
 ## 把节点关联进控制台（部门 / 环境 / 主机）
 
