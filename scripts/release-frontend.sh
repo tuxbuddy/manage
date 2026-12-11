@@ -18,12 +18,12 @@ STATE_DIR="$ROOT/.deploy-state"
 mkdir -p "$STATE_DIR"
 LOCK="$STATE_DIR/frontend.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  echo "另一个前端发布正在进行（$LOCK）；确认无进程后可删除该目录重试" >&2
+  echo "另一个前端发布正在进行（${LOCK}）；确认无进程后可删除该目录重试" >&2
   exit 1
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
-echo "== 1/6 构建前端（$FRONTEND）"
+echo "== 1/6 构建前端（${FRONTEND}）"
 cd "$FRONTEND"
 git rev-parse --short HEAD | sed "s/^/   HEAD: /"
 if [ -n "$(git status --porcelain)" ]; then
@@ -33,7 +33,7 @@ npm run build >/tmp/release-frontend-build.log 2>&1 || { tail -30 /tmp/release-f
 INDEX_JS="$(grep -o "assets/index-[A-Za-z0-9._-]*\.js" dist/index.html | head -1)"
 echo "   产物入口: $INDEX_JS"
 MARK_CHUNK="$(grep -rl "$EXPECT_MARK" dist/assets/*.js | head -1)"
-[ -n "$MARK_CHUNK" ] || { echo "   产物缺少标记 $EXPECT_MARK，拒绝发布"; exit 1; }
+[ -n "$MARK_CHUNK" ] || { echo "   产物缺少标记 ${EXPECT_MARK}，拒绝发布"; exit 1; }
 MARK_CHUNK_NAME="$(basename "$MARK_CHUNK")"
 echo "   标记所在 chunk: $MARK_CHUNK_NAME"
 
@@ -56,7 +56,7 @@ IMAGES="$IMAGE" bash import-images.sh >/tmp/release-frontend-import.log 2>&1 || 
   exit 1
 }
 
-echo "== 5/6 应用清单并重启（$NAMESPACE）"
+echo "== 5/6 应用清单并重启（${NAMESPACE}）"
 # nginx.conf 走 ConfigMap（subPath 挂载，不热更新）：只重启 Pod 不够，必须先 apply。
 kubectl --context k3s43 -n "$NAMESPACE" apply -k k8s/base >/dev/null
 kubectl --context k3s43 -n "$NAMESPACE" rollout restart deploy/manage-frontend
@@ -106,6 +106,6 @@ cat >"$STATE_DIR/frontend-release.json" <<JSON
   "host": "$HOST"
 }
 JSON
-echo "   基线: $STATE_DIR/frontend-release.json（入口 $INDEX_JS）"
+echo "   基线: $STATE_DIR/frontend-release.json（入口 ${INDEX_JS}）"
 echo "   镜像备份: $STATE_DIR/frontend-image.tgz（$(du -h "$STATE_DIR/frontend-image.tgz" | cut -f1)）"
 echo "发布完成：$LIVE"

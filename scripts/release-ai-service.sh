@@ -14,7 +14,7 @@ STATE_DIR="$ROOT/.deploy-state"
 mkdir -p "$STATE_DIR"
 LOCK="$STATE_DIR/ai.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  echo "另一个 ai-service 发布正在进行（$LOCK）" >&2
+  echo "另一个 ai-service 发布正在进行（${LOCK}）" >&2
   exit 1
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
@@ -50,7 +50,7 @@ IMAGES="$IMAGE" bash import-images.sh >/tmp/release-ai-import.log 2>&1 || {
   exit 1
 }
 
-echo "== 4/6 重启并等待就绪（$NAMESPACE）"
+echo "== 4/6 重启并等待就绪（${NAMESPACE}）"
 kubectl --context "$CONTEXT" -n "$NAMESPACE" apply -k k8s/base
 kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout restart deploy/ai-service
 kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout status deploy/ai-service --timeout=300s
@@ -84,6 +84,6 @@ cat >"$STATE_DIR/ai-release.json" <<JSON
   "host": "$HOST"
 }
 JSON
-echo "   基线: $STATE_DIR/ai-release.json（commit $commit）"
+echo "   基线: $STATE_DIR/ai-release.json（commit ${commit}）"
 echo "   镜像备份: $STATE_DIR/ai-service-image.tgz（$(du -h "$STATE_DIR/ai-service-image.tgz" | cut -f1)）"
 echo "发布完成"

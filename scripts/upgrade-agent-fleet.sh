@@ -210,6 +210,6 @@ case "$CMD" in
       fi
       if [ $((i % BATCH)) -eq 0 ] && [ "$i" -lt ${#HOSTS[@]} ]; then log "批次复核…"; fi
     done
-    log "完成：成功 $ok，失败 $bad，日志 $LOG"; [ "$bad" -eq 0 ] || exit 1 ;;
+    log "完成：成功 ${ok}，失败 ${bad}，日志 ${LOG}"; [ "$bad" -eq 0 ] || exit 1 ;;
   *) echo "未知子命令：$CMD" >&2; exit 2 ;;
 esac
