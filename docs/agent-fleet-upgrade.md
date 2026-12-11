@@ -500,8 +500,8 @@ if root == "" {
 补丁采不到**。这不是 agent 355 的个别问题，而是所有裸机 / systemd 部署的 agent
 （没有 `OCM_HOST_ROOT`）都采不到补丁。
 
-对照：当前有补丁的 18 个 agent **全部**是 Kylin 集群（cluster 123–131）里跑
-DaemonSet 的容器部署节点，其 DS 带 `OCM_HOST_ROOT=/host`，走 chroot 分支；
+对照：当前有补丁的 18 个 agent **全部**是 Kylin 集群里跑 DaemonSet 的容器部署节点
+（分属 cluster 123/124/125/126/127/129/131 共 7 个集群，不含 cluster 1 即 k3s43），其 DS 带 `OCM_HOST_ROOT=/host`，走 chroot 分支；
 而 `server_sub_type=physical`、用 install-agent.sh 做 systemd 部署的节点（如 agent 355）
 没有这个 env，因此命中本缺陷。
 
