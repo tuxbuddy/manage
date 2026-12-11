@@ -415,10 +415,14 @@ k3s43 三节点无 SSH 免密，走 `kubectl cp` 把镜像送进 agent Pod，再
   （版本分布 `0.2.2-srctags × 21`、`0.2.1 × 1`、`0.1.1 × 1`）；
   有包的是 22 个 agent，缺的是 agent 27 = `k8s-10-44-55-34` / `10.44.55.34`
   （版本 0.1.1，与上一行「仅 10.44.55.34 缺凭据未升级」指同一台）；
-  有补丁的是 18 个 agent，无补丁的是 agent 1/2/3（k3s43 三节点，Ubuntu 2404）、
-  27 与 355（`kylin-v11-host181`，Kylin V11 宿主机，1774 个包）。
-  agent 355 的包清单里有 `kernel` / `kernel-core` / `kernel-modules` 等 6 个 `kernel`
-  前缀包，但 `instance_patches` 里没有它的记录，原因未查明，此处不作推断。
+  有补丁的是 18 个 agent，无补丁的是 agent 1/2/3（k3s43 三节点）、27 与 355：
+  - agent 1/2/3 是 Ubuntu 2404，内核包名为 `linux-image-*` 而非 `kernel*`，
+    按 `collectPatches` 的设计（只认 `kernel` 前缀）不产出补丁，属预期行为；
+  - agent 27 跑 0.1.1 且缺凭据未升级，既无包也无补丁；
+  - agent 355（`kylin-v11-host181`，Kylin V11 物理机）有 8 个 `kernel` 前缀包
+    （kernel / kernel-core / kernel-modules / kernel-tools / kernel-tools-libs /
+    kernel-headers / kernel-devel / kernel-debuginfo）却一条补丁都没有。
+    **原因已于 2026-12-11 20:xx 查明并修复，见文末「裸机部署 agent 无补丁」小节。**
   计数取自 k3s43 上 manage-service 的 SQLite（`/data/app.db` 含 WAL 一并 checkpoint 后查询），
   是 17:0x 的快照而非实时值。
 - 控制台实页（浏览器核对，非仅看接口）：
@@ -473,3 +477,69 @@ k3s43 三节点无 SSH 免密，走 `kubectl cp` 把镜像送进 agent Pod，再
 **新增脚本**：`manage-deploy-k3s43/scripts/rollout-agent-fleet.sh`——
 把镜像灌到一批集群并幂等补齐 `OCM_HOST_ROOT`（先读后写，不重复 append），
 本次 11 个集群的推广即由它驱动（k3s43 无 SSH 免密，另走 `kubectl cp` + `chroot /host` 导入 containerd）。
+
+
+### 2026-12-11 20:xx 裸机部署 agent 无补丁：collectPatches 缺本机 rpm 分支
+
+**现象**：agent 355（`kylin-v11-host181` / 172.30.16.181，Kylin V11 物理机）持续上报
+1774 个包，`instance_patches` 恒为 0 条；它的包清单里有 8 个 `kernel` 前缀包
+（kernel / kernel-core / kernel-modules / kernel-tools / kernel-tools-libs /
+kernel-headers / kernel-devel / kernel-debuginfo），按设计应产出补丁记录。
+
+**根因**：`manage-agent/internal/httpreport/inventory_packages.go` 的 `collectPatches()`
+只有「chroot 进 `OCM_HOST_ROOT` 借宿主 rpm」一条路径，函数开头就是：
+
+```go
+root := hostRootEnv()
+if root == "" {
+    return nil   // 裸机部署直接放弃
+}
+```
+
+而同一份采集里的 `collectPackages()` 有本机 rpm / dpkg-query 回退，所以**包能采到、
+补丁采不到**。这不是 agent 355 的个别问题，而是所有裸机 / systemd 部署的 agent
+（没有 `OCM_HOST_ROOT`）都采不到补丁。
+
+对照：43 集群的 DaemonSet 带 `OCM_HOST_ROOT=/host`，其 18 个 agent 都有补丁；
+agent 355 的 `server_sub_type` 是 `physical`，走 install-agent.sh 的 systemd 部署
+（不写该 env），因此命中这个缺陷。
+
+**修复**（manage-agent 提交 `6cb1752`）：
+
+- `root == ""` 分支不再直接返回，改为跑本机 rpm：先用 `exec.LookPath("rpm")` 判定
+  （而不是 `pathExists("/usr/bin/rpm")`，让判定与 `exec.Command` 的 PATH 查找一致，
+  rpm 装在 `/usr/local/bin` 也能识别），再执行
+  `rpm -qa --qf "%{NAME}|%{VERSION}-%{RELEASE}"` 并解析；
+- 解析逻辑抽成纯函数 `parsePatchLines`，容器与本机两条路径共用，筛选规则保持原样
+  （只认 `kernel` 前缀，跳过 `-headers` / `-devel`）；
+- 容器路径的 chroot 命令与判定逻辑完全未改动。
+
+**验证**（同机对照，真实 Kylin V10 aarch64 节点 `master6092` / 10.44.60.92，无 SSH 免密到 355）：
+
+交叉编译静态测试二进制（`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c`）后在该机执行：
+
+| 代码版本 | 裸机路径（无 OCM_HOST_ROOT） | chroot 路径（OCM_HOST_ROOT=/） |
+| --- | --- | --- |
+| 修复前（`6cb1752^`） | **0 条**（FAIL） | 10 条（PASS） |
+| 修复后（`6cb1752`） | **10 条**（PASS） | 10 条（PASS） |
+
+即：修复前容器路径正常、裸机路径失效，正是 agent 355 的情形；修复后两条路径都正常，
+且容器路径零回归（仍为 10 条，内核版本与该机 `rpm -qa` 实测一致：
+4.19.90-89.11 四条 + 89.24 六条，正确剔除 `kernel-devel` 与 `kernel-headers`）。
+
+另有 6 个单测（内核包筛选、多版本并存、空输入、Debian `linux-image-*` 不误判、
+裸机有 rpm、裸机无 rpm）在 macOS 与 linux/amd64 容器双平台通过；
+`go build ./...` / `go vet ./...` / `go test ./internal/...`（15 个包）全绿。
+
+**当前状态（未生效）**：agent 355 仍跑 0.2.1，补丁仍为 0 条。**需要把该机 agent
+升级到含 `6cb1752` 的构建后才会出现补丁**；该机 SSH 仅口令认证，本次未取得凭据，
+因此未做该机的真机部署验证。V11 只做了数据级验证（用它的 8 个真实 kernel 包名
+→ 产出 6 条），真机对照是在 V10 上完成的（两者 rpm 输出格式与包名规则相同）。
+
+**已知边界**：本修复不改筛选规则，故 `kernel-debuginfo` 仍会被计入补丁
+（与 `-devel` / `-headers` 之外的既有行为一致）；如需排除可另行调整。
+
+**同集群对照不可用**：agent 17（cluster 131）线上 14 条补丁与该机真机 12 行对不上
+（线上 89.11+89.23+89.25 vs 真机 89.11+89.24），原因是 machine-id 重复导致该记录
+在 cluster 131 的五台机之间轮转（见上文 machine-id 小节），所以没有用「与线上数据
+对账」作为验证依据。
