@@ -1890,3 +1890,36 @@ run-all.sh 末行只累加 JSON 汇总格式的 392 项，t1–t3 的 183 项在
 线上入口仍是 `assets/index-dc706f68.js`，守卫恢复 `ok`。
 
 另清理了各 fleet 节点上遗留的 `/tmp/ma-tags.tgz` 镜像归档（10 个 master、36 个节点）。
+
+### 十二、构建路径的复核与记录补正（13:47-13:52）
+
+本轮镜像用的是临时 `Dockerfile.agent`（已随临时资产清理），但部署仓里其实**已有规范的两步构建路径**，
+为避免记录指向已删除的临时文件，本节复核了规范路径确实能复现同一份产物：
+
+```
+# 1) 编译（golang 1.27 builder，go.mod 要求 1.27.0）
+docker build --platform linux/arm64 -f Dockerfile.agent-builder -t tuxbuddy/agent-builder:1.27-test .
+docker run --rm --platform linux/arm64 -v ../manage-agent:/build -w /build \\
+  -v ./agent-dist:/out -v manage-go-mod-cache:/go/pkg/mod \\
+  tuxbuddy/agent-builder:1.27-test \\
+  go build -trimpath -tags osusergo,netgo \\
+  -ldflags '-s -w -extldflags -static -X .../internal/version.Version=0.2.2-srctags \\
+            -X .../internal/version.Commit=26a692d -X .../internal/version.BuildDate=...' \\
+  -o /out/manage-agent ./cmd/manage-agent
+
+# 2) 打运行镜像（alpine:3.19 + ocm-agent 符号链接）
+docker build --platform linux/arm64 -f Dockerfile.agent -t tuxbuddy/manage-agent:k3s43 agent-dist
+```
+
+实测：按上述路径编译出的二进制含 `boot_id`（2 处）、版本戳 `0.2.2-srctags`、
+commit `26a692d`，`ocm-agent → manage-agent` 符号链接保留 —— **与本轮线上镜像等价**
+（config digest 不同仅因构建元数据/时间戳不同，内容一致）。
+
+另需记录一个上游缺陷：`manage-agent/Dockerfile` 的 builder 是 `golang:1.25-alpine`，
+而 `go.mod` 要求 `go 1.27.0`，**直接用该 Dockerfile 必然构建失败**；
+且该 Dockerfile 在 `go mod download` 前只 `COPY go.mod go.sum`，
+而 go.mod 有指向本地 `plugins/protocol` 的 replace，会因缺少 `plugins/protocol/go.mod` 而失败。
+该文件本轮由并发会话在改（工作区状态 `M`），**本轮未擅自改动**，留待其自行处理。
+
+**后续发布者请用部署仓的两步路径**（Dockerfile.agent-builder → Dockerfile.agent），
+不要依赖上游仓库那个 Dockerfile。
