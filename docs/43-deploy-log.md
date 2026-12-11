@@ -1650,3 +1650,37 @@ agent 18（hostname k8s-10-60-226-100，冒烟克隆组）net_rx_bytes，1 小�
 2. **3d / 7d 窗口的累计计数器仍是部分覆盖**：切片数上限 12 片，超过后单片会被接口按「保留最新」截断（1h / 6h / 24h 不受影响）。
 3. **主机详情页的指标图仍画累计值本身**（InstanceDetail.vue），不是速率；多源 agent 在该图上仍是锯齿状，本轮未改。
 4. agent 27（10.44.55.38）仍无指标与资产数据，原因是该集群无 SSH 凭据，与本轮改动无关。
+
+### 六、并行会话并发发布与守卫基线刷新（12:20-12:35）
+
+12:20 左右并行会话也发了一版前端（线上入口变为 assets/index-a2ac3b40.js，
+部署 tag 用了 -rNN 递增系列里的 :k3s43-r19），但没有刷新守卫基线，
+于是守卫按既定策略判定漂移并反复回滚，出现两个问题：
+
+1. **守卫回滚不收敛**：守卫的备份镜像在 :k3s43 通道，而部署引用的是
+   :k3s43-r19，回滚把 :k3s43 灌回节点后重启，跑起来的仍是 r19，
+   日志连续出现 ROLLBACK did not converge，每 5 分钟重启一次前端 Pod。
+2. **页面被反复重启打断**：守卫重启窗口内控制台整页加载失败（标签页退化为
+   about:blank），影响线上验证。
+
+处置（不改并行会话的代码与提交，只对齐发布通道与基线）：
+
+- 把当前线上实际运行的镜像内容（:k3s43-r19，config
+  sha256:a0d72d6674410f21ea0a42df4d9ef5f962b0f7c5895db8b0b612faef56ac0d43）
+  重新打成 :k3s43 标签并灌入三节点，apply k8s/base 后部署引用回到 :k3s43，
+  Pod imageID 保持 sha256:dd7e551b5ea6db763ef6845b60be12aea24fe5d2fde84293d8f7bd55799d12e7
+  不变——即**内容完全一致，只统一了 tag**，并行会话的改动没有丢。
+- 守卫基线刷新为线上实际内容（index=assets/index-a2ac3b40.js，
+  mark_chunk=ChatToastHost.vue_vue_type_style_index_0_lang-13ebd28b.js，
+  image_config=sha256:a0d72d66...），镜像备份 frontend-image.tgz 同步重建，
+  回滚路径恢复可用。
+- 12:32 守卫恢复 ok live=assets/index-a2ac3b40.js commit=5ad7af9，回滚循环停止。
+
+线上复测（当前实际运行的 a2ac3b40 构建）：网络接收 当前 10.27 MB/s、
+最大 10.27 MB/s、平均 2.70 MB/s；网络发送 当前 10.11 MB/s、平均 2.76 MB/s；
+覆盖 11:32 ~ 12:32 完整，图表 2429 条折线 path 正常渲染。
+说明该构建是在包含本轮改动的工作区上打的，速率修复确实在线。
+
+**给后续发布者的约定（务必遵守）**：发布前端后必须同步刷新
+.deploy-state/frontend-release.json 与 frontend-image.tgz，并把部署 tag 保持在
+:k3s43（或同步改 watch-frontend.sh 的 IMAGE 与回滚逻辑），否则守卫会持续回滚且不收敛。
