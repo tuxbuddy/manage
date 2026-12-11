@@ -54,6 +54,11 @@ EXPECT_INDEX="$(state_get index)"
 EXPECT_MARK="$(state_get mark_chunk)"
 EXPECT_MARK_TEXT="${EXPECT_MARK_TEXT:-chat-sender-chip}"
 EXPECT_COMMIT="$(state_get commit)"
+# 线上 Deployment 实际引用的 tag：并发发布可能用 :k3s43-rNN 等递增 tag，
+# 而守卫只回滚 :k3s43 —— 回滚导入了镜像却不会被 Deployment 引用，
+# 于是线上仍是别人的版本，守卫永远判定漂移、每 5 分钟重启一次且不收敛。
+# 所以回滚时必须把「线上正在用的那个 tag」也一起导进去。
+DEPLOYED_TAG="$(state_get deployed_tag)"
 
 if [ -z "$EXPECT_INDEX" ] || [ -z "$EXPECT_MARK" ]; then
   log "state file incomplete (index=$EXPECT_INDEX mark=$EXPECT_MARK)"
@@ -133,7 +138,9 @@ else
 fi
 
 cd "$ROOT" || exit 2
-if ! IMAGES="$IMAGE" bash import-images.sh >>"$LOG" 2>&1; then
+IMPORT_TAGS="$IMAGE"
+[ -n "$DEPLOYED_TAG" ] && [ "$DEPLOYED_TAG" != "$IMAGE" ] && IMPORT_TAGS="$IMPORT_TAGS $DEPLOYED_TAG"
+if ! IMAGES="$IMPORT_TAGS" bash import-images.sh >>"$LOG" 2>&1; then
   log "ROLLBACK failed: import-images"
   exit 2
 fi
