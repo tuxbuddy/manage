@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 受管节点一键安装 manage-agent（manage-agent，HTTP 控制面模式）。
+# 受管节点一键安装 manage-agent（HTTP 控制面模式）。
 # 在受管节点上执行：
 #   sudo CONTROL_PLANE_URL=https://manage.example.com:18080 \
 #        REGISTER_TOKEN=<AGENT_REGISTER_TOKEN> \
@@ -71,7 +71,7 @@ EOF
 # 3) systemd
 cat > /etc/systemd/system/manage-agent.service <<'EOF'
 [Unit]
-Description=manage-agent (manage-agent)
+Description=Manage Agent
 After=network-online.target
 Wants=network-online.target
 
