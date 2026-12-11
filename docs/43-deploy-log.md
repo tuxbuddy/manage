@@ -1923,3 +1923,37 @@ commit `26a692d`，`ocm-agent → manage-agent` 符号链接保留 —— **与�
 
 **后续发布者请用部署仓的两步路径**（Dockerfile.agent-builder → Dockerfile.agent），
 不要依赖上游仓库那个 Dockerfile。
+
+### 十三、补齐发布脚本的 deployed_tag 缺口（15:10-15:14）
+
+上一节只修了守卫（watch-frontend.sh）会读 `deployed_tag`，但**写这个字段的发布脚本没写**——
+`release-frontend.sh` 生成的基线 JSON 里没有 `deployed_tag`，
+下一个发布者跑一次发布脚本，字段就被覆盖没了，守卫的修复随之失效、回滚循环会回来。
+
+改动（`scripts/release-frontend.sh`）：
+
+- 校验步骤里读出线上 Deployment 实际引用的 tag：
+  `DEPLOYED_TAG=$(kubectl -n manage get deploy manage-frontend -o jsonpath='{...image}')`；
+- 备份镜像时把该 tag 一并打上并 `docker save`（两个 tag 同一镜像），
+  保证回滚导入的镜像正是 Deployment 会引用的那个；
+- 基线 JSON 增加 `"deployed_tag": "$DEPLOYED_TAG"`。
+
+实测：`bash -n` 语法检查通过；当前线上 Deployment 引用的 tag 取值为
+`docker.io/tuxbuddy/manage-frontend:k3s43-r20`，脚本能正确读到。
+
+### 十四、最后一处数据核实：页面上 17.40 MB/s 的尖峰是真实流量（15:08）
+
+复核时看到 1h 窗口网络接收「当前 17.40 MB/s = 最大 17.40 MB/s」，
+数值明显高于 6h 窗口的 9.33 MB/s，需要排除是跨源错配造成的假尖峰。
+拉最近 10 分钟原始采样、按 boot_id 分组后逐组做相邻差分，结果：
+
+- 10 分钟内 316 条采样、37 个来源、271 个分源速率点；
+- 最大 6 个速率**全部来自同一个来源**（43 本机 master01，boot_id `ed6e8d39…`），
+  形如 `27638448111979 → 27649403358157`，**累计值单调递增**，
+  是该机自身 58~59 秒间隔内的真实增量（~19~25 MB/s）；
+- 各来源累计值检查：仅 worker22613 出现 1 次下降（计数器回绕/重启），
+  该点在分源算法里因差值为负被丢弃，不参与速率。
+
+**结论：17.40 MB/s 是 43 本机 master01 的真实网络流量，不是跨源交织产生的假尖峰。**
+
+另：各 fleet 节点上的 `/tmp/ma-tags.tgz` 已逐节点清理（10 个 master、36 个节点）。

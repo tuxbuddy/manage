@@ -66,6 +66,12 @@ echo "== 6/6 校验线上产物"
 POD_IMAGE="$(kubectl --context k3s43 -n "$NAMESPACE" get pod -l app.kubernetes.io/name=manage-frontend \
   -o jsonpath="{.items[0].status.containerStatuses[0].imageID}")"
 echo "   Pod imageID: $POD_IMAGE"
+# 线上 Deployment 实际引用的 tag：可能被并发发布改成了别的 tag（如 :k3s43-rNN）。
+# 守卫回滚时必须连这个 tag 一起备份/导入，否则回滚导入的镜像不会被 Deployment 引用，
+# 守卫会永远判定漂移、每 5 分钟重启一次且不收敛。
+DEPLOYED_TAG="$(kubectl --context k3s43 -n "$NAMESPACE" get deploy manage-frontend \
+  -o jsonpath="{.spec.template.spec.containers[0].image}")"
+echo "   Deployment 引用: $DEPLOYED_TAG"
 case "$POD_IMAGE" in
   *"${CONFIG_DIGEST#sha256:}"*) echo "   ✓ Pod 运行的就是本次构建的镜像" ;;
   *) echo "   ! Pod imageID 与本地 config digest 不同（buildx 多平台索引常见），以线上资源 hash 为准" ;;
@@ -93,7 +99,11 @@ echo "   ✓ 线上已是本次构建的产物"
 echo "== 7/7 记录发布基线（守护对拍用）"
 COMMIT="$(cd "$FRONTEND" && git rev-parse --short HEAD)"
 # 备份镜像：守护回滚时先 docker load 这份，再导入节点，避免本地 tag 已被别人覆盖。
-docker save "$IMAGE" | gzip -1 >"$STATE_DIR/frontend-image.tgz"
+# 同时带上线上 Deployment 真正引用的 tag，保证回滚导入后能被 Deployment 引用到。
+if [ -n "$DEPLOYED_TAG" ] && [ "$DEPLOYED_TAG" != "$IMAGE" ]; then
+  docker tag "$IMAGE" "$DEPLOYED_TAG"
+fi
+docker save "$IMAGE" ${DEPLOYED_TAG:+"$DEPLOYED_TAG"} | gzip -1 >"$STATE_DIR/frontend-image.tgz"
 cat >"$STATE_DIR/frontend-release.json" <<JSON
 {
   "commit": "$COMMIT",
@@ -102,6 +112,7 @@ cat >"$STATE_DIR/frontend-release.json" <<JSON
   "mark_text": "$EXPECT_MARK",
   "image": "$IMAGE",
   "image_config": "$CONFIG_DIGEST",
+  "deployed_tag": "$DEPLOYED_TAG",
   "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "host": "$HOST"
 }
