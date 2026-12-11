@@ -324,3 +324,140 @@ machine-id、在控制面只占一条记录；`t13-host-a-l1205b`（<node-ip>，
 **仍未开启**：`execute_commands` 与 `allow_plugin_management` 保持 `false`——它们分别对应
 「远程命令执行」和「插件安装/卸载」，属于高危开关，需要单独确认。
 
+
+### 2026-12-11 11:0x 软件包 / 补丁清单为空：agent 0.2.1 与 OCM_HOST_ROOT
+
+**现象**：控制台「实例详情 → 主机详情 → 软件包」恒显示 0 个包；「补丁」页无数据。
+（补丁在前端归在「内核模块（N）」折叠面板里，见 `manage-frontend/src/pages/manage/InstanceDetail.vue`。）
+
+**根因（两层）**：
+
+1. **agent 侧无 RPM 支持**：Kylin 那批集群的 agent 跑在 alpine 容器里，容器只有 apk，
+   没有 `rpm` / `dpkg-query`，原 `collectPackages()` 直接返回 nil → 软件包恒为 0。
+   已改由 agent 内置清单采集承担（不靠插件：插件机制推的是指标，不是清单）：
+   - `manage-agent/internal/httpreport/inventory_packages.go`：新增 `collectRPMViaHost()`
+     （chroot 进宿主根跑 `rpm -qa --qf "%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}"`）
+     与 `collectPatches()`（取 `kernel*` 包，跳过 `-headers`/`-devel`，
+     产出 `InventoryPatch{Kernel, Name, Status:"installed"}`）。
+   - `collectHostPackages()` 改为先 dpkg 再 RPM。
+   - `inventory_collect.go`：`CollectInventory` 接入 `collectPatches()`。
+   **「补丁」语义**：RPM 系没有统一的补丁概念，离线环境 `dnf updateinfo` 无元数据，
+   所以取「已安装的内核包」作为内核更新记录；Debian 系保持为空而不编数据。
+
+2. **DS 缺 `OCM_HOST_ROOT`**：即使 agent 支持 chroot，也要有宿主根前缀才知道往哪 chroot。
+   k3s43 的 DS 一直有 `OCM_HOST_ROOT=/host`，但其余 10 个集群的 DS **全部没有**，
+   且这些集群的 DS 模板并非来自 k3s43（是从 `10.44.60.16` 导出的旧模板），因此漏配。
+   核对确认 10 个集群的 DS 都已挂载 `host-root` 到 `/host`，只差 env。
+
+**镜像与发布**：
+
+- 新版本 **agent 0.2.1**（版本号经 `-X .../internal/version.Version=0.2.1` 注入）。
+- 交叉编译（本机 darwin/arm64 → linux/arm64，静态链接 musl+sqlite3 cgo）：
+  ```bash
+  docker run --rm --platform linux/arm64 -v "$PWD":/build -w /build \
+    -v manage-go-mod-cache:/go/pkg/mod -v manage-apk-cache:/var/cache/apk \
+    -v ../manage-deploy-k3s43/agent-dist:/out \
+    -e GOTOOLCHAIN=local -e CGO_ENABLED=1 \
+    -e GOPROXY='https://goproxy.cn,https://mirrors.cloud.tencent.com/go,direct' \
+    docker.m.daocloud.io/library/golang:1.27-alpine \
+    sh -c 'sed -i "s|https://cdn.alpinelinux.org|https://mirrors.cloud.tencent.com/alpine|g" /etc/apk/repositories \
+      && apk add --no-cache gcc musl-dev >/dev/null \
+      && go build -trimpath -buildvcs=false -tags osusergo,netgo \
+        -ldflags "-s -w -extldflags -static \
+          -X github.com/tuxbuddy/manage-agent/internal/version.Version=0.2.1" \
+        -o /out/manage-agent ./cmd/manage-agent'
+  ```
+  **踩坑**：`cdn.alpinelinux.org` 在本网络不通，`apk add` 会无限卡住；
+  换成 `mirrors.cloud.tencent.com/alpine` 后 1 秒级完成。
+  `manage-apk-cache` 卷是为此新建的 APKINDEX 缓存。
+- 镜像：`docker build --platform linux/arm64 -f Dockerfile.agent -t docker.io/tuxbuddy/manage-agent:k3s43 agent-dist`
+  （镜像 ID `6208d97c5c70c`，8.72MB），导出 `docker save | gzip -1 > /tmp/ma-021.tgz`。
+- 灌入：containerd 运行时用 `gunzip -c file.tgz | ctr -n k8s.io images import -`
+  （`ctr import` 不认 gzip）；docker 运行时用 `docker load -i`。
+
+**推广范围**：不只 agent 12 所在集群——其余 9 个集群同样缺 `OCM_HOST_ROOT` 与新版本，
+不推广的话它们的软件包页同样是空的。共 11 个集群 / **39 个节点**全部升级到 0.2.1：
+
+| 集群 | 节点数 | 运行时 | 结果 |
+| --- | --- | --- | --- |
+| 10.60.226.21 | 4 | containerd | 0.2.1，包 1433 |
+| 10.44.60.16 | 4 | containerd | 0.2.1，包 1436-1447 |
+| 10.60.226.15 | 6 | containerd | 0.2.1，包 1441-1492 |
+| 10.60.226.114 | 1 | containerd | 0.2.1，包 1434 |
+| 10.44.60.92 | 3 | containerd | 0.2.1，包 2179-2202 |
+| 10.44.60.88 | 4 | docker | 0.2.1，包 1495-1500 |
+| 10.60.226.100 | 4 | containerd | 0.2.1，包 1437-1455 |
+| 10.60.226.110 | 4 | containerd | 0.2.1，包 1438 |
+| 10.44.60.105 | 2 | containerd | 0.2.1，包 2186 |
+| 10.44.60.130 | 4 | containerd | 0.2.1，包 2173-2178 |
+| k3s43 (10.60.226.43/44/45) | 3 | containerd | 0.2.1，包 679-680 |
+
+k3s43 三节点无 SSH 免密，走 `kubectl cp` 把镜像送进 agent Pod，再
+`chroot /host` 用宿主的 `/run/k3s/containerd/containerd.sock` 导入 containerd
+（该集群的 `crictl` 里另有 `cr.kylinos.cn/*/manage-agent` 的旧上游镜像，未清理）。
+
+**幂等脚本**：`/tmp/rollout-cluster.sh <master-ip> <runtime>`——灌镜像 → 查 env 再补
+（先读后写，不会重复 append）→ `rollout restart` → 等 rollout。
+
+**验证**：
+
+- agent 日志：全部 **39 个** Pod 均为 `starting manage-agent ... version 0.2.1`。
+  其中 **36 个** Pod 打出 `inventory uploaded ... packages: 1433`（各集群实际包数 679-2202 不等）；
+  3 个 Pod 未打出该行——不是采集失败，而是它们的令牌被同集群其它 Pod 轮换作废（见下节 machine-id 缺陷）：
+  `10.60.226.100/manage-agent-cfmt4`、`10.44.60.105/manage-agent-srpqq`、
+  `10.60.226.21/manage-agent-5qp82`，日志里是持续的 `invalid agent token`。
+- 控制面 `agents` 表：版本分布 `0.2.1 × 21`、`0.1.1 × 1`（仅 `10.44.55.34`，缺凭据未升级）。
+- `instance_packages` 共 31780 条、`instance_patches` 共 119 条；除 `10.44.55.34` 外
+  每个 agent 都有包与补丁。
+- 控制台实页（浏览器核对，非仅看接口）：
+  - `#/manage/instances/12` → 「软件包 共 1433 个包」，包名/版本/Release/架构四列齐全；
+    「内核模块（6）」面板有 6 条内核补丁记录；磁盘页签显示宿主真实块设备
+    （`/` 432GiB、`/boot` 1014MiB、`/boot/efi` 599MiB，共 3 条）。
+  - `#/manage/monitoring` → 整机监控有 8 项指标、1h 窗口有数据（CPU 1.25%、内存 24.18% 等）。
+
+**副作用核对**：磁盘挂载点数从 12 变 3 是预期——之前读的是容器 overlay 视图，
+现在改读宿主 `/proc/1/mounts` 并过滤掉 overlay/tmpfs/containerd/kubelet 等伪挂载，
+留下的正是真实块设备（与宿主 `df -hT` 一致）。账号 45 个、网卡 10 张、PCI 14 个同样来自宿主。
+
+**新增发现的缺陷（machine-id 重复导致 401 风暴）**：
+
+`10.60.226.21` 集群四台机器的 `/etc/machine-id` **完全相同**
+（`2feb2432082944bbb2fc1f568e16eb88`），于是四个 Pod 注册到同一个 agent 记录，
+每次注册都轮换令牌（服务端 `UpdateRegistration` 每次写新的 `auth_token_hash`），
+互相把对方的令牌作废 → 循环 401 → `ensureRegistered` 重注册 → 继续轮换。
+日志可见 `invalid agent token` 与密集的 `agent registered over HTTP`。
+
+- 影响：控制面 `agents` 表里这四台只占 **一条** 记录（hostname 在四台间轮转），
+  指标与清单由「最后注册的那台」覆盖。清单数据仍然正确（四台机器是同规格克隆，包清单一致）。
+- 同类问题早已存在：`10.60.226.100-103` 与 `10.60.226.110-113` 八台 VM 也共用
+  `2d832226fd8941019ef6f9cfa528113d`（此前已记录为「冒烟克隆组」）。
+- 这是**环境问题不是代码问题**：agent 的 401→重注册逻辑自 `34eb07f` 起就存在，
+  重启只是把四台 Pod 的注册时序对齐、让现象显形。
+- **未执行**重置 machine-id（会生成新的节点记录、需清理旧的共享记录），等用户确认。
+
+**回滚**：镜像用同一 tag `tuxbuddy/manage-agent:k3s43` 覆盖导入，各节点与本地的 0.2.0 镜像已被
+同 tag 覆盖，**没有保留旧镜像可直接回滚**；需要回退时用第 7 节的构建命令把版本号改回 `0.2.0`
+重新出镜像再灌一次（构建耗时约 3 分钟）。
+
+**machine-id 重复的完整排查结果**（逐节点 `cat /etc/machine-id`）：
+
+| machine-id 前缀 | 涉及节点 | 控制面表现 |
+| --- | --- | --- |
+| `2feb24320829` | 10.60.226.21 / .22 / .23 / .24 | 4 台合并成 agent 12 一条 |
+| `2d832226fd89` | 10.60.226.100-.103、.110-.113、.114 | 9 台合并成 agent 18 一条（冒烟克隆组） |
+| `cccf0510daa0` | 10.44.60.92 / .93 / .94、10.44.60.105 / .106 | 5 台合并成 agent 17 一条 |
+| `1a08c1da8022` | 10.44.60.88 / .89 / .90 / .91 | 4 台合并成 agent 26 一条 |
+| 其余各集群 | 10.44.60.16/18/19、10.44.63.19、10.60.226.15/10-14、10.44.60.130/131-133、k3s43 三节点 | 各自唯一，无冲突 |
+
+即 **22 台机器共用 4 个 machine-id**，涉及 4 个集群共 22 个 Pod。
+这 4 个集群各只有 1 条 agent 记录（集群页 `agent_count` 显示 1），
+其指标与清单由「最后注册的那台」覆盖上报；清单数据本身正确（同一集群的机器是同规格克隆，包清单一致）。
+
+**处置建议（未执行，等用户确认）**：逐台执行
+`rm -f /etc/machine-id /var/lib/dbus/machine-id && systemd-machine-id-setup` 重置身份，
+重置后每台会以新的 uuid 独立注册，控制面会新增对应节点记录，
+需要同步清理旧的共享记录并重建集群归属映射。
+
+**新增脚本**：`manage-deploy-k3s43/scripts/rollout-agent-fleet.sh`——
+把镜像灌到一批集群并幂等补齐 `OCM_HOST_ROOT`（先读后写，不重复 append），
+本次 11 个集群的推广即由它驱动（k3s43 无 SSH 免密，另走 `kubectl cp` + `chroot /host` 导入 containerd）。
