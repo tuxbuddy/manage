@@ -1712,3 +1712,152 @@ agent 18（hostname k8s-10-60-226-100，冒烟克隆组）net_rx_bytes，1 小�
 run-all.sh 的末行只累加了 JSON 汇总格式的 392 项，t1-t3 的 183 项在各自 SUMMARY 行）。
 回归自带清理（临时项目/用户/假 agent 均已删除），回归后复核：
 项目只剩「43集群」（id=1），agent 20 个且全部 project_id=1，用户 2 个（admin、kylin）。
+
+## 2026-12-11 13:00-13:35 根治落库数据交织：agent 上报来源标识 + 前端按标签分源计算速率
+
+上一轮（12:20-12:40）只在前端加了启发式算法兜底：按「同源前驱」配对找相邻采样点，
+再用正候选速率的下侧中位数 × 1000 剔除离群点，能压住假尖峰，但**根因没解决**——
+落库的 `metric_samples.tags` 依然是空的，下游拿不到「这个采样点属于哪台物理机」的信息，
+只能靠数值形状猜。本轮从 agent 侧补上来源标识，把速率计算从启发式升级为精确分源。
+
+### 一、问题定位
+
+- **控制面无需改动**：`manage-service/internal/app/metric/service.go` 的 `Sample.Tags`
+  已解析并经 `encodeTags` 以 `k=v,k=v` 落库（`metric_samples.tags` 列宽 512），
+  缺的只是 agent 侧不上报 tag。
+- **克隆机分组**（`docs/agent-fleet-upgrade.md:446-450`）：agent 12 = 226.21-.24（4 台）、
+  18 = 226.100-.103/110-.113/114（9 台）、17 = 44.60.92-.94/105-.106（5 台）、
+  26 = 44.60.88-.91（4 台）。这些机器共用 machine-id、注册到控制面是同一条 agent 记录，
+  但 **boot_id 互不相同**（每次启动重新生成）→ boot_id 是可靠的分源键。
+- **20 个 agent 不在 43 集群的 3 个节点上**，而是以其他集群的 DaemonSet 运行，
+  所以必须逐集群灌镜像，不能只改 43。
+
+### 二、agent 侧改动（manage-agent，commit 26a692d）
+
+- 新增 `internal/httpreport/source_tags.go`：
+  读 `/proc/sys/kernel/random/boot_id` → tag `boot_id`；
+  节点名优先取 `NODE_NAME`（各集群 DaemonSet 已注入 `spec.nodeName`），
+  其次 `os.Hostname()` → tag `node`。
+- `metrics_collect.go` 的 `Collect()` 给每个采样点挂上这些 tag。
+- 新增 `source_tags_test.go`（3 项：node 标签必在、boot_id 优先、NODE_NAME 优先）。
+
+**镜像构建**：仓库 `Dockerfile` 用 `golang:1.25-alpine` 而 go.mod 要求 1.27（必失败），
+且 go.mod 有指向本地 `plugins/protocol` 的 replace，`go mod download` 前必须先 `COPY . .`。
+本轮用自建 `Dockerfile.agent`（1.27 builder + aliyun GOPROXY + `-extldflags -static`），
+版本戳 `0.2.2-srctags`、commit `26a692d`、build 2026-12-11T04:56:26Z；
+运行镜像保留 `ocm-agent → manage-agent` 符号链接（现有 DS 命令依赖它）。
+
+### 三、前端改动（manage-frontend，commit b528945）
+
+- `metric-format.ts` 新增 `parseCounterSource()`：按第一个 `=` 切分解析 `k=v,k=v`，
+  优先 boot_id 其次 node（控制面 encodeTags 遍历 map，顺序不定）。
+- 新增 `counterRatesBySource()`：带标签的采样点按来源分组后各自相邻差分，回绕丢弃。
+- `toCounterRates()` 改为两档并行：**有标签走精确分源**，**无标签（历史数据/
+  未升级 agent）走原有启发式**，两档之间不交叉差分。
+- `metric-format.test.ts` 补 8 项单测。`npx vitest run --config vitest.operations.config.mts`
+  **123 项全绿**，`vue-tsc` 通过。
+
+### 四、舰队滚动（43 + 9 个集群 43 个节点）
+
+| 集群 | master | runtime | 节点数 |
+|---|---|---|---|
+| 226.21 | 10.60.226.21 | containerd | 4 |
+| 226.100 | 10.60.226.100 | containerd | 4 |
+| 226.110 | 10.60.226.110 | containerd | 4 |
+| 226.114 | 10.60.226.114 | containerd | 1 |
+| 44.60.92 | 10.44.60.92 | containerd | 3 |
+| 44.60.105 | 10.44.60.105 | containerd | 2 |
+| 44.60.16 | 10.44.60.16 | containerd | 4 |
+| 226.15 | 10.60.226.15 | containerd | 6 |
+| 44.60.130 | 10.44.60.130 | containerd | 4 |
+| 44.60.88 | 10.44.60.88 | docker | 4 |
+| **43 本机** | k3s43 | containerd | 3 |
+
+- 镜像归档 `ma-tags.tgz`（8.5M，tag `docker.io/tuxbuddy/manage-agent:k3s43`），
+  经 `scripts/rollout-agent-fleet.sh` 逐节点 scp + `ctr -n k8s.io images import`
+  （docker 集群用 `docker load`），再 `rollout restart ds/manage-agent`；
+  43 本机集群走 `import-images.sh`（imagePullPolicy=Never）。
+- **逐 Pod 核对 imageID**：43 个节点的 agent Pod 全部为
+  `sha256:b43afd81a762a12fd3935f9d35ab6bce1b000fe743632f7535cad2c031b7d554`
+  = 本次构建的 config digest，无一例外。
+- 踩坑：`rollout-agent-fleet.sh` 用同一个路径做本地源和远端目标，
+  mac 的 `/Users/...` 路径在 Linux 节点不存在 → 改用 `/tmp/ma-tags.tgz`（两端同名）。
+  该脚本 import 失败时仍打印「镜像就绪」，所以镜像核对以 Pod imageID 为准。
+
+### 五、标签落地实测
+
+`/api/v1/projects/1/metrics?metric=net_rx_bytes` 拉最近 30 分钟原始采样：
+
+- **tags 非空条数从 0 变为大量存在**，形如 `boot_id=...,node=...`。
+- **各 agent 来源数与文档分组完全一致**：
+  agent 12 = 4 台、17 = 5 台、18 = 9 台、26 = 4 台，其余单台 agent 各 1 台。
+- **boot_id 与物理机一一对应**：每个 node 下 boot_id 唯一（无一台机器出现两个 boot_id），
+  反向看一个 boot_id 也只对应一个 node，**跨 agent 冲突数 0**。
+- **速率复算（按标签分源）**：1h 网络接收 **最大 18.85 MB/s、平均 2.10 MB/s**，
+  超过 1 GiB/s 的假尖峰点数 **0**（分源前该口径会出现数百 GB/s 假值）。
+
+### 六、线上页面复测（内置浏览器实测，非 agent 自身数值）
+
+| 窗口 | 实际覆盖 | 网络接收 当前/最大/最小/平均 |
+|---|---|---|
+| 1h | 12:23 ~ 13:23 完整 | 3.97 / 9.15 MB/s · 832.45 KB/s · 3.08 MB/s |
+| 6h | 07:24 ~ 13:24 完整 | 3.75 / 9.33 MB/s · 2.62 MB/s · 3.45 MB/s |
+| 24h | 12-10 13:24 ~ 12-11 13:24 完整 | 9.47 / 13.29 MB/s · 2.87 MB/s · 6.27 MB/s |
+
+三档窗口均无 GB/s 级尖峰，图表正常渲染，控制台无 error。
+
+### 七、守卫基线再次对齐（并行会话把线上部署到了 :k3s43-r20）
+
+并行会话 13:02 构建 `:k3s43-r20` 并把 Deployment 的 image 改成该 tag，
+但守卫 `watch-frontend.sh` 只管 `:k3s43`，于是：
+
+- 守卫判定漂移 → 每 5 分钟回滚一次 → 回滚把 `:k3s43` 灌回节点，但 Deployment 引用
+  仍是 `:k3s43-r20`，跑起来的还是 r20 → 日志连续
+  `ROLLBACK did not converge (attempt 1..4)`，**回滚循环不收敛且反复重启前端 Pod**。
+  这与 12:20 那次是同一个坑（详见上文第六节）。
+
+处置（只对齐发布通道与基线，不动并行会话的代码与提交）：
+
+- 从 43 节点 containerd 用 `ctr images export` 导出线上实际运行的镜像
+  （config `sha256:3ef45381…`，index `sha256:31c82b29…`），
+  重新打成 `:k3s43` 与 `:k3s43-r20` 两个 tag，重建 `.deploy-state/frontend-image.tgz`，
+  使回滚目标与线上部署一致。
+- 守卫基线刷新为线上实际内容：index=`assets/index-dc706f68.js`、
+  mark_chunk=`ChatToastHost.vue_vue_type_style_index_0_lang-8c0ea34f.js`、
+  image_config=`sha256:3ef45381…`，并补记 `deployed_tag`。
+- 守卫恢复 **ok live=assets/index-dc706f68.js commit=b528945+srctags**，回滚循环停止，
+  前端 Pod 重启次数不再增长。
+
+**线上这版确实含本轮算法**：Monitoring chunk `Monitoring-58c3b7bd.js` 内可见
+`boot_id` / `node` 解析与按来源分组的差分函数（`Ue` / `jt`），
+与本轮 metric-format.ts 的实现一致——并行会话是在包含本轮改动的工作区上构建的。
+
+### 八、43 全量回归（13:24-13:26）
+
+agent 滚动 + 前端上线后跑完 t1–t14：**575 项全部通过、0 失败**
+（t1 62 + t2 70 + t3 51 + t4 67 + t5 78 + t6 87 + t7 26 + t8 45 + t13 36 + t14 53；
+run-all.sh 末行只累加 JSON 汇总格式的 392 项，t1–t3 的 183 项在各自 SUMMARY 行）。
+
+回归后复核：项目只剩「43集群」（id=1），agent 20 个、用户 2 个（admin、kylin），
+业务数据完好。
+
+### 九、提交与推送
+
+- `manage-agent`：`26a692d`（本地）→ cherry-pick 到 origin/main 为 **`2538ed0`**
+  （远端 main 期间被并发会话推进到 `84c29da`，两者无文件重叠，
+  故在独立 worktree 里 cherry-pick 后推送，**主工作区 148 个在途改动完好未动**）。
+- `manage-frontend`：`b528945` → 推 `origin HEAD:main`。
+- 本文件写入 manage-deploy-k3s43，提交后推 `HEAD:deploy-k3s43`。
+
+### 十、本轮已知边界
+
+1. **插件路径不含来源标签**：`plugins/os-monitor/worker.go` 走 `sdk.PushMetricsData`，
+   不带 tags，其 `rx_bytes/tx_bytes` 仍无来源标识（控制面当前也没有这些数据）。
+   本轮未纳入。
+2. **部分节点 agent 持续报 `invalid agent token`**（226.21 的 `manage-agent-cfmt4`/`5qp82`、
+   44.60.105 的 `srpqq`），这些节点本就不上报数据，升级后仍无标签数据。
+   属既有缺陷，非本轮引入。
+3. **历史数据仍无标签**：升级前的采样点 tags 为空，页面仍走启发式档；
+   该档与精确分源档并行、不交叉差分。
+4. **主机详情页的指标图仍画累计值本身**（InstanceDetail.vue），不是速率；
+   多源 agent 在该图上仍是锯齿状，本轮未改。
