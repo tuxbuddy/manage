@@ -1755,9 +1755,12 @@ run-all.sh 的末行只累加了 JSON 汇总格式的 392 项，t1-t3 的 183 �
 - `toCounterRates()` 改为两档并行：**有标签走精确分源**，**无标签（历史数据/
   未升级 agent）走原有启发式**，两档之间不交叉差分。
 - `metric-format.test.ts` 补 8 项单测。`npx vitest run --config vitest.operations.config.mts`
-  **123 项全绿**，`vue-tsc` 通过。
+  **123 项全绿**。
+  （注：`npx vue-tsc --noEmit` 全仓有 **118 个既有类型错误**，分布在 osportrait /
+  permission_manage / searchInput / http.test.ts 等**本轮未改动**的文件里；
+  本轮改动的 `metric-format.ts` 与 `metric-format.test.ts` 无任何类型错误。）
 
-### 四、舰队滚动（43 + 9 个集群 43 个节点）
+### 四、舰队滚动（43 本机 + 9 个集群，共 39 个 agent 节点）
 
 | 集群 | master | runtime | 节点数 |
 |---|---|---|---|
@@ -1777,7 +1780,7 @@ run-all.sh 的末行只累加了 JSON 汇总格式的 392 项，t1-t3 的 183 �
   经 `scripts/rollout-agent-fleet.sh` 逐节点 scp + `ctr -n k8s.io images import`
   （docker 集群用 `docker load`），再 `rollout restart ds/manage-agent`；
   43 本机集群走 `import-images.sh`（imagePullPolicy=Never）。
-- **逐 Pod 核对 imageID**：43 个节点的 agent Pod 全部为
+- **逐 Pod 核对 imageID**：39 个节点的 agent Pod（舰队 36 + 43 本机 3）全部为
   `sha256:b43afd81a762a12fd3935f9d35ab6bce1b000fe743632f7535cad2c031b7d554`
   = 本次构建的 config digest，无一例外。
 - 踩坑：`rollout-agent-fleet.sh` 用同一个路径做本地源和远端目标，
@@ -1802,9 +1805,15 @@ run-all.sh 的末行只累加了 JSON 汇总格式的 392 项，t1-t3 的 183 �
 |---|---|---|
 | 1h | 12:23 ~ 13:23 完整 | 3.97 / 9.15 MB/s · 832.45 KB/s · 3.08 MB/s |
 | 6h | 07:24 ~ 13:24 完整 | 3.75 / 9.33 MB/s · 2.62 MB/s · 3.45 MB/s |
-| 24h | 12-10 13:24 ~ 12-11 13:24 完整 | 9.47 / 13.29 MB/s · 2.87 MB/s · 6.27 MB/s |
+| 24h | 12-10 13:30 ~ 12-11 13:30（网络类指标完整） | 3.14 / 17.58 MB/s · 2.87 MB/s · 6.24 MB/s |
 
 三档窗口均无 GB/s 级尖峰，图表正常渲染，控制台无 error。
+
+**关于「实际覆盖」的准确口径**：24h 窗口里**网络类指标**（net_rx_bytes / net_tx_bytes）
+确实覆盖满 24 小时（12-10 13:30 ~ 12-11 13:30）；而 **CPU / 内存 / 磁盘 / 负载**这类
+瞬时量指标只覆盖到 2026-12-11 09:06 ~ 13:30 —— 这是接口单次返回条数上限
+（10000 条，超出按时间倒序保留最新）所致，属于既有行为，不是本轮引入。
+本轮关心的两个网络计数器口径是完整的。
 
 ### 七、守卫基线再次对齐（并行会话把线上部署到了 :k3s43-r20）
 
@@ -1861,3 +1870,23 @@ run-all.sh 末行只累加 JSON 汇总格式的 392 项，t1–t3 的 183 项在
    该档与精确分源档并行、不交叉差分。
 4. **主机详情页的指标图仍画累计值本身**（InstanceDetail.vue），不是速率；
    多源 agent 在该图上仍是锯齿状，本轮未改。
+
+### 十一、守卫回滚路径的修复（13:37-13:39）
+
+基线对齐后守卫恢复 `ok`，但回滚路径本身仍有个隐患：
+`watch-frontend.sh` 的 `IMAGE` 固定是 `docker.io/tuxbuddy/manage-frontend:k3s43`，
+回滚时只 `IMAGES="$IMAGE" bash import-images.sh` 导入这一个 tag；
+而线上 Deployment 引用的是 `:k3s43-r20`。若哪天 `:k3s43-r20` 被 containerd GC，
+回滚只会把 `:k3s43` 灌进节点，Deployment 根本不会引用它 → 回滚无效。
+
+修复：
+
+- 基线新增 `deployed_tag` 字段，记录线上 Deployment 实际引用的 tag；
+- `watch-frontend.sh` 回滚时把 `deployed_tag` 与 `:k3s43` **一起**导入
+  （`IMPORT_TAGS="$IMAGE $DEPLOYED_TAG"`），保证回滚目标与线上引用一致。
+
+实测：`bash -n` 语法检查通过；用 `--force` 演练了一次回滚，
+回滚后 Pod 正常起来且 imageID 仍为 `sha256:3ef45381…`（线上实际内容），
+线上入口仍是 `assets/index-dc706f68.js`，守卫恢复 `ok`。
+
+另清理了各 fleet 节点上遗留的 `/tmp/ma-tags.tgz` 镜像归档（10 个 master、36 个节点）。
