@@ -413,11 +413,14 @@ k3s43 三节点无 SSH 免密，走 `kubectl cp` 把镜像送进 agent Pod，再
   **2026-12-11 17:0x 按当前控制面实测更正**：
   `instance_packages` 现为 **33552** 条、`instance_patches` 仍为 **119** 条、`agents` 共 **23** 条
   （版本分布 `0.2.2-srctags × 21`、`0.2.1 × 1`、`0.1.1 × 1`）；
-  有包的是 22 个 agent（缺的是 agent 27 = `k8s-10-44-55-38` / `10.44.55.38`，
-  版本 0.1.1 缺凭据未升级——注意其 IP 尾号是 38 而非原记载的 34）；
-  有补丁的是 18 个 agent，无补丁的是 agent 1/2/3（k3s43 三节点）、27 与 355
-  （`kylin-v11-host181`，Kylin V11 宿主机，有 1774 个包但内核包未被识别为补丁）。
-  计数取自 k3s43 上 manage-service 的 SQLite（`/data/app.db` 含 WAL 一并 checkpoint 后查询）。
+  有包的是 22 个 agent，缺的是 agent 27 = `k8s-10-44-55-34` / `10.44.55.34`
+  （版本 0.1.1，与上一行「仅 10.44.55.34 缺凭据未升级」指同一台）；
+  有补丁的是 18 个 agent，无补丁的是 agent 1/2/3（k3s43 三节点，Ubuntu 2404）、
+  27 与 355（`kylin-v11-host181`，Kylin V11 宿主机，1774 个包）。
+  agent 355 的包清单里有 `kernel` / `kernel-core` / `kernel-modules` 等 6 个 `kernel`
+  前缀包，但 `instance_patches` 里没有它的记录，原因未查明，此处不作推断。
+  计数取自 k3s43 上 manage-service 的 SQLite（`/data/app.db` 含 WAL 一并 checkpoint 后查询），
+  是 17:0x 的快照而非实时值。
 - 控制台实页（浏览器核对，非仅看接口）：
   - `#/manage/instances/12` → 「软件包 共 1433 个包」，包名/版本/Release/架构四列齐全；
     「内核模块（6）」面板有 6 条内核补丁记录；磁盘页签显示宿主真实块设备
