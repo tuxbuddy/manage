@@ -500,9 +500,20 @@ if root == "" {
 补丁采不到**。这不是 agent 355 的个别问题，而是所有裸机 / systemd 部署的 agent
 （没有 `OCM_HOST_ROOT`）都采不到补丁。
 
-对照：43 集群的 DaemonSet 带 `OCM_HOST_ROOT=/host`，其 18 个 agent 都有补丁；
-agent 355 的 `server_sub_type` 是 `physical`，走 install-agent.sh 的 systemd 部署
-（不写该 env），因此命中这个缺陷。
+对照：当前有补丁的 18 个 agent **全部**是 Kylin 集群（cluster 123–131）里跑
+DaemonSet 的容器部署节点，其 DS 带 `OCM_HOST_ROOT=/host`，走 chroot 分支；
+而 `server_sub_type=physical`、用 install-agent.sh 做 systemd 部署的节点（如 agent 355）
+没有这个 env，因此命中本缺陷。
+
+注意两点区分：
+
+- k3s43 的三个 agent（1/2/3）**也**带 `OCM_HOST_ROOT=/host`，它们没有补丁与
+  本缺陷无关——它们是 Ubuntu 24.04.4，内核包名是 `linux-image-*` 而非 `kernel*`，
+  按 `collectPatches` 的设计本就不产出补丁（已查库确认其 `kernel*` 包数为 0）；
+- 「agent 355 没有 `OCM_HOST_ROOT`」是**推断**（依据 `server_sub_type=physical` 且
+  `scripts/install-agent.sh` 不写该 env），未实地观测。有该机访问权时可用
+  `tr '\0' '\n' </proc/$(pidof manage-agent)/environ | grep OCM_HOST_ROOT` 确认；
+  若真实原因是该变量被错误设置而非缺失，本修复对它无效。
 
 **修复**（manage-agent 提交 `6cb1752`）：
 
