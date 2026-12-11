@@ -88,8 +88,26 @@ echo "   /api/v1/projects -> $CODE"
 [ "$CODE" = "200" ] || { echo "   ✗ 控制面接口异常"; exit 1; }
 
 echo "== 6/6 记录发布基线（守护对拍用）"
-POD_IMAGE="$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get pod -l app.kubernetes.io/name=manage-service \
-  -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')"
+# 只取 ready 的 Pod，且要求它们指向同一个 imageID。
+# 滚动更新期间新旧 Pod 会并存，无过滤的 items[0] 可能取到正在终止的旧 Pod，
+# 把旧 imageID 写进基线；此后守卫每轮都判定漂移且永不收敛
+# （2026-12-11 的 6bd63298 vs 0cdbdda5 就是这么来的）。
+# watch-service.sh 的 verify 对多 Pod 已经返回 2 不下结论，这里同样不猜。
+POD_IMAGES="$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get pod -l app.kubernetes.io/name=manage-service \
+  --field-selector=status.phase=Running \
+  -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.status.containerStatuses[0].imageID}{"\n"}{end}' 2>/dev/null \
+  | grep . | sort -u)"
+POD_IMAGE="$(printf '%s' "$POD_IMAGES" | head -1)"
+POD_IMAGE_COUNT="$(printf '%s' "$POD_IMAGES" | grep -c . || true)"
+if [ -z "$POD_IMAGE" ]; then
+  echo "   ✗ 没有 ready 的 Pod，无法记录基线"
+  exit 1
+fi
+if [ "$POD_IMAGE_COUNT" -gt 1 ]; then
+  echo "   ✗ 仍有多个不同 imageID 的 ready Pod（滚动未收敛），拒绝写基线："
+  printf '     %s\n' $POD_IMAGES
+  exit 1
+fi
 docker save "$IMAGE" | gzip -1 >"$STATE_DIR/service-image.tgz"
 cat >"$STATE_DIR/service-release.json" <<JSON
 {
